@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
 import { usePendingAction } from "@/lib/use-pending-action";
 import { PartnerRole } from "@/lib/types";
-import { businessUenProblem, normalizeBusinessUen, requiresBusinessUen } from "@/lib/business-uen";
+import { asksForBusinessUen, businessUenProblem, normalizeBusinessUen } from "@/lib/business-uen";
 import { isMissingPaynowMobileColumn, paynowApplicationFields, paynowProblem } from "@/lib/paynow-details";
 import {
   createBrowserTracker,
@@ -143,7 +143,7 @@ export function ApplyForm({ userId }: { userId: string }) {
       }
       const uenProblem = businessUenProblem(businessType, businessUen);
       if (uenProblem) {
-        trackError("business_uen", businessUen.trim() ? "invalid_business_uen" : "required");
+        trackError("business_uen", "invalid_business_uen");
         setError(uenProblem);
         return;
       }
@@ -219,9 +219,9 @@ export function ApplyForm({ userId }: { userId: string }) {
           postal_code: postalCode.trim(),
           // paynow_uen (existing column) + paynow_mobile (new), normalised.
           ...paynowApplicationFields(paynowMobile, paynowUen),
-          // Home cooks don't register a business, so they never send one (the
-          // insert trigger also clears it for them).
-          business_uen: requiresBusinessUen(businessType) ? normalizeBusinessUen(businessUen) : null,
+          // Optional for every type; home cooks don't register a business, so
+          // they never send one (the insert trigger also clears it for them).
+          business_uen: asksForBusinessUen(businessType) ? normalizeBusinessUen(businessUen) || null : null,
           ...consent,
         });
         if (error) {
@@ -411,11 +411,10 @@ export function ApplyForm({ userId }: { userId: string }) {
                   ))}
                 </select>
               </Field>
-              {requiresBusinessUen(businessType) && (
-                <Field label="Business Registration Number (UEN)">
+              {asksForBusinessUen(businessType) && (
+                <Field label="Business Registration Number (UEN) (optional)">
                   <input
                     name="business_uen"
-                    required
                     value={businessUen}
                     onChange={(e) => setBusinessUen(e.target.value)}
                     className="kb-input"
@@ -484,7 +483,7 @@ export function ApplyForm({ userId }: { userId: string }) {
                     autoCapitalize="characters"
                     autoComplete="off"
                   />
-                  {!paynowUen && requiresBusinessUen(businessType) && businessUen.trim() && (
+                  {!paynowUen && asksForBusinessUen(businessType) && businessUen.trim() && (
                     <UseValueButton onClick={() => setPaynowUen(businessUen.trim())}>Same as my business UEN</UseValueButton>
                   )}
                 </Field>

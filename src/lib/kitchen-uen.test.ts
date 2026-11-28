@@ -4,13 +4,13 @@ import { readFileSync } from "node:fs";
 import {
   KITCHEN_UEN_COPY,
   claimShowsUenLine,
-  isLiveField,
   kitchenUenState,
   loadApprovedBusinessType,
   runUenStep,
   type KitchenUenState,
   type UenRpc,
 } from "./kitchen-uen.ts";
+import { asksForBusinessUen, businessUenProblem } from "./business-uen.ts";
 
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), "utf8");
 
@@ -27,12 +27,12 @@ describe("kitchenUenState: which shops see the UEN", () => {
     assert.deepEqual(kitchenUenState({ approvedApp: null, kitchenUen: null, isLive: false }), { kind: "not-needed" });
   });
 
-  it("not Home Cook, not live, no UEN: the field is shown", () => {
+  it("not Home Cook, not live, no UEN: the optional field is shown", () => {
     assert.deepEqual(kitchenUenState({ approvedApp: { business_type: "Hawker" }, kitchenUen: null, isLive: false }), { kind: "missing" });
     assert.deepEqual(kitchenUenState({ approvedApp: { business_type: "Bakery" }, kitchenUen: "  ", isLive: false }), { kind: "missing" });
   });
 
-  it("an approved application with no type isn't Home Cook, so it needs a UEN too (as in the database)", () => {
+  it("an approved application with no type isn't Home Cook, so it gets the optional field too", () => {
     assert.deepEqual(kitchenUenState({ approvedApp: { business_type: null }, kitchenUen: null, isLive: false }), { kind: "missing" });
   });
 
@@ -62,58 +62,74 @@ function fakeRpc(answer: { data?: unknown; error?: { message?: string; details?:
   return { rpc, calls };
 }
 
-describe("runUenStep: the save, UEN first", () => {
+describe("runUenStep: the optional UEN, before anything is written", () => {
   for (const state of [{ kind: "not-needed" }, { kind: "saved", uen: "53123456X" }, { kind: "locked", uen: "53123456X" }] as KitchenUenState[]) {
-    it(`${state.kind}: goes live as before, set_my_business_uen isn't called`, async () => {
+    it(`${state.kind}: the save goes on, set_my_business_uen isn't called`, async () => {
       const f = fakeRpc({ data: "X" });
-      assert.deepEqual(await runUenStep(state, "201912345K", f.rpc), { goLive: true });
+      assert.deepEqual(await runUenStep(state, "201912345K", f.rpc), { ok: true });
       assert.equal(f.calls.length, 0);
     });
   }
 
-  it("missing and left empty: everything else saves, without going live, and no error", async () => {
+  it("missing and left empty: the save goes on (and goes live), no call, no error", async () => {
     const f = fakeRpc({ data: "X" });
-    assert.deepEqual(await runUenStep({ kind: "missing" }, "   ", f.rpc), { goLive: false, error: null });
+    assert.deepEqual(await runUenStep({ kind: "missing" }, "   ", f.rpc), { ok: true });
     assert.equal(f.calls.length, 0);
   });
 
-  it("missing and badly formatted: caught before the call, with the application form's message", async () => {
+  it("missing and badly formatted: caught before the call; nothing is saved", async () => {
     const f = fakeRpc({ data: "X" });
     assert.deepEqual(await runUenStep({ kind: "missing" }, "12345", f.rpc), {
-      goLive: false,
+      ok: false,
       error: "That doesn't look like a valid UEN (e.g. 53123456X or 201912345K).",
     });
     assert.equal(f.calls.length, 0);
   });
 
-  it("missing and valid: calls set_my_business_uen with the cleaned-up UEN, then goes live", async () => {
+  it("missing and valid: calls set_my_business_uen with the cleaned-up UEN, then the save goes on", async () => {
     const f = fakeRpc({ data: "201912345K" });
-    assert.deepEqual(await runUenStep({ kind: "missing" }, " 201912345k ", f.rpc), { goLive: true, savedUen: "201912345K" });
+    assert.deepEqual(await runUenStep({ kind: "missing" }, " 201912345k ", f.rpc), { ok: true, savedUen: "201912345K" });
     assert.deepEqual(f.calls, [{ fn: "set_my_business_uen", args: { p_uen: "201912345K" } }]);
   });
 
-  it("the database's plain-words error is shown as it is, and the kitchen doesn't go live", async () => {
+  it("the database's plain-words error is shown as it is, and nothing is saved", async () => {
     const f = fakeRpc({ error: { message: "This UEN is already used by another shop." } });
     assert.deepEqual(await runUenStep({ kind: "missing" }, "53123456X", f.rpc), {
-      goLive: false,
+      ok: false,
       error: "This UEN is already used by another shop.",
     });
   });
 
   it("an error with no words, or a call that throws: a friendly fallback", async () => {
     assert.deepEqual(await runUenStep({ kind: "missing" }, "53123456X", fakeRpc({ error: { message: " " } }).rpc), {
-      goLive: false,
+      ok: false,
       error: KITCHEN_UEN_COPY.rpcFailed,
     });
-    assert.deepEqual(await runUenStep({ kind: "missing" }, "53123456X", fakeRpc("throw").rpc), { goLive: false, error: KITCHEN_UEN_COPY.rpcFailed });
+    assert.deepEqual(await runUenStep({ kind: "missing" }, "53123456X", fakeRpc("throw").rpc), { ok: false, error: KITCHEN_UEN_COPY.rpcFailed });
   });
 });
 
-describe("isLiveField", () => {
-  it("is_live: true only once the UEN is in; otherwise not sent at all", () => {
-    assert.deepEqual(isLiveField({ goLive: true }), { is_live: true });
-    assert.deepEqual(isLiveField({ goLive: false, error: null }), {});
-    assert.equal("is_live" in isLiveField({ goLive: false, error: "x" }), false);
+describe("business-uen: optional for every type, checked when typed", () => {
+  it("an empty UEN is fine for every type; Home Cook is never asked", () => {
+    for (const t of ["Hawker", "Bakery", "Vegetarian", "Drinks & Desserts", "Home Cook"]) {
+      assert.equal(businessUenProblem(t, ""), null);
+      assert.equal(businessUenProblem(t, "   "), null);
+    }
+    assert.equal(asksForBusinessUen("Home Cook"), false);
+    assert.equal(asksForBusinessUen("Hawker"), true);
+  });
+
+  it("a typed UEN must be a valid one (not checked for Home Cook)", () => {
+    assert.equal(businessUenProblem("Hawker", "12345"), "That doesn't look like a valid UEN (e.g. 53123456X or 201912345K).");
+    assert.equal(businessUenProblem("Hawker", " 201912345k "), null);
+    assert.equal(businessUenProblem("Home Cook", "12345"), null);
+  });
+
+  it("the application form: the field is optional, and an empty one is never tracked as required", () => {
+    const apply = read("../components/ApplyForm.tsx");
+    assert.match(apply, /<Field label="Business Registration Number \(UEN\) \(optional\)">\s*<input\s*name="business_uen"\s*value=/);
+    assert.match(apply, /trackError\("business_uen", "invalid_business_uen"\)/);
+    assert.match(apply, /business_uen: asksForBusinessUen\(businessType\) \? normalizeBusinessUen\(businessUen\) \|\| null : null/);
   });
 });
 
@@ -170,7 +186,7 @@ describe("the claim page line", () => {
     assert.equal(claimShowsUenLine({ category: "hawker", business_uen: "53123456X" }), false);
   });
   it("says it word for word, and ClaimFlow shows it under the shop details", () => {
-    assert.equal(KITCHEN_UEN_COPY.claimLine, "You'll add your UEN in Kitchen Setup before going live.");
+    assert.equal(KITCHEN_UEN_COPY.claimLine, "Your UEN is optional: you can add it in Kitchen Setup.");
     const flow = read("../components/ClaimFlow.tsx");
     assert.match(flow, /claimShowsUenLine\(shop\) \?[\s\S]{0,200}KITCHEN_UEN_COPY\.claimLine/);
   });
@@ -181,10 +197,13 @@ describe("Kitchen Setup wiring", () => {
   const page = read("../app/kitchen/page.tsx");
   const saveKitchen = form.slice(form.indexOf("async function saveKitchen("), form.indexOf("async function saveAddons("));
 
-  it("the words the owner sees", () => {
-    assert.equal(KITCHEN_UEN_COPY.title, "Add your UEN to go live");
-    assert.equal(KITCHEN_UEN_COPY.why, "Your UEN is needed to put your shop on Kopi Boy.");
-    assert.equal(KITCHEN_UEN_COPY.lockedNote, "Message Kopi Boy HQ to change it.");
+  it("the words the owner sees: optional, never needed to go live", () => {
+    assert.equal(KITCHEN_UEN_COPY.title, "Business UEN (optional)");
+    assert.equal(KITCHEN_UEN_COPY.why, "If your business is registered, you can add your UEN here. Your shop can go live without it.");
+    assert.equal(KITCHEN_UEN_COPY.lockedNote, "Message Kopi Boy HQ to add or change it.");
+    for (const text of Object.values(KITCHEN_UEN_COPY)) {
+      assert.doesNotMatch(String(text), /to go live|before going live|needed|required/i);
+    }
   });
 
   it("calls set_my_business_uen before the kitchen save", () => {
@@ -194,20 +213,26 @@ describe("Kitchen Setup wiring", () => {
     assert.match(saveKitchen, /supabase\.rpc\(fn, args\)/);
   });
 
-  it("sends is_live only through isLiveField, never a bare is_live: true", () => {
-    assert.match(saveKitchen, /\.\.\.isLiveField\(uenStep\)/);
-    assert.doesNotMatch(form, /is_live: true/);
+  it("always sends is_live: true; the UEN never decides it", () => {
+    assert.match(saveKitchen, /is_live: true,/);
+    assert.doesNotMatch(form, /isLiveField|goLive/);
   });
 
-  it("a save left not live stays on the page with the note, instead of leaving", () => {
-    const stay = saveKitchen.indexOf("if (stayNotice)");
-    assert.ok(stay > 0 && stay < saveKitchen.indexOf("router.push"));
-    assert.match(saveKitchen, /uenNote: uenStep\.goLive \? null : KITCHEN_UEN_COPY\.savedNotLive/);
-    assert.match(saveKitchen, /setNotice\(stayNotice\)/);
+  it("a typed UEN that isn't accepted stops the save before anything is written", () => {
+    const stop = saveKitchen.indexOf("if (!uenStep.ok) {");
+    assert.ok(stop > 0 && stop < saveKitchen.indexOf("saveKitchenRow(supabase"));
+    assert.match(saveKitchen, /if \(!uenStep\.ok\) \{\s*setError\(KITCHEN_UEN_COPY\.notSaved\);\s*return;/);
+    assert.match(saveKitchen, /uenNote: null,/);
+  });
+
+  it("the not-live banner always asks for PayNow, never the UEN", () => {
+    assert.match(form, /const note = PAYNOW_TO_GO_LIVE;/);
+    assert.match(form, /href="#paynow"/);
+    assert.doesNotMatch(form, /KITCHEN_UEN_COPY\.banner|KITCHEN_UEN_COPY\.savedNotLive/);
   });
 
   it("shows the UEN error under the box, and the locked note when live", () => {
-    assert.match(form, /setUenError\(uenStep\.goLive \? null : uenStep\.error\)/);
+    assert.match(form, /setUenError\(uenStep\.ok \? null : uenStep\.error\)/);
     assert.match(form, /id="uen-error" role="alert"/);
     assert.match(form, /state\.kind === "locked" && [\s\S]{0,200}KITCHEN_UEN_COPY\.lockedNote/);
   });

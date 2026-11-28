@@ -2,8 +2,12 @@
 // docs/supabase-schema.sql (section 26), which enforces the same rules on
 // insert — this copy only gives the form an early, friendly error.
 
-/** Only home cooks may apply without a Business Registration Number. */
-export function requiresBusinessUen(businessType: string): boolean {
+/**
+ * Every business type except Home Cook is asked for a Business Registration
+ * Number. It is OPTIONAL for all of them (Kopi Boy Boss
+ * docs/supabase-uen-optional.sql): only a UEN that is typed is checked.
+ */
+export function asksForBusinessUen(businessType: string): boolean {
   return businessType !== "Home Cook";
 }
 
@@ -16,11 +20,11 @@ export function normalizeBusinessUen(raw: string): string {
 // digits + letter).
 const UEN_PATTERN = /^(\d{8}[A-Z]|\d{9}[A-Z]|[TSR]\d{2}[A-Z]{2}\d{4}[A-Z])$/;
 
-/** Returns why this UEN can't be submitted for `businessType`, or null if it's fine (or not needed). */
+/** Returns why this UEN can't be submitted for `businessType`, or null if it's fine (or left empty, or not asked). */
 export function businessUenProblem(businessType: string, raw: string): string | null {
-  if (!requiresBusinessUen(businessType)) return null;
+  if (!asksForBusinessUen(businessType)) return null;
   const uen = normalizeBusinessUen(raw);
-  if (!uen) return "Please enter your Business Registration Number (UEN).";
+  if (!uen) return null;
   if (!UEN_PATTERN.test(uen)) return "That doesn't look like a valid UEN (e.g. 53123456X or 201912345K).";
   return null;
 }

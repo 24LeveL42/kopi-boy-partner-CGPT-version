@@ -1,39 +1,35 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { businessUenProblem, normalizeBusinessUen, requiresBusinessUen } from "./business-uen.ts";
+import { businessUenProblem, normalizeBusinessUen, asksForBusinessUen } from "./business-uen.ts";
 
 /**
  * The business UEN in Kitchen Setup, for shops whose approved application
  * isn't Home Cook (e.g. a shop Kopi Boy set up and the owner claimed without
- * a UEN). The database won't let those kitchens go live without one, and the
- * owner adds it with set_my_business_uen(p_uen), which works only while the
- * kitchen is not live. Kept free of React/Next.js so it can be tested.
+ * a UEN). The UEN is OPTIONAL for every category and never blocks going live
+ * (Kopi Boy Boss docs/supabase-uen-optional.sql); PayNow is what a shop needs
+ * to go live. The owner may add it with set_my_business_uen(p_uen), which
+ * works only while the kitchen is not live; after that, HQ adds or changes
+ * it. Kept free of React/Next.js so it can be tested.
  */
 
 export const KITCHEN_UEN_COPY = {
-  title: "Add your UEN to go live",
-  why: "Your UEN is needed to put your shop on Kopi Boy.",
+  title: "Business UEN (optional)",
+  why: "If your business is registered, you can add your UEN here. Your shop can go live without it.",
   label: "Business Registration Number (UEN)",
   placeholder: "e.g. 53123456X or 201912345K",
   savedLabel: "Business Registration Number (UEN)",
   notAdded: "Not added",
-  lockedNote: "Message Kopi Boy HQ to change it.",
-  /** Top of Kitchen Setup while the UEN is missing (replaces the PayNow-only note). */
-  banner: {
-    title: "Add your UEN to go live",
-    message: "Customers can't see your shop until you add your UEN and PayNow. Fill them in below and tap Save changes.",
-    action: "Go to UEN",
-  },
-  /** After a save that left the shop not live because the UEN is still missing or wasn't accepted. */
-  savedNotLive: "Your changes are saved. Your shop isn't live yet: add your UEN above and save again to go live.",
+  lockedNote: "Message Kopi Boy HQ to add or change it.",
+  /** Top of the form when a typed UEN wasn't accepted: nothing was saved. */
+  notSaved: "Nothing was saved yet: please check your UEN, or clear the box to save without it (it's optional).",
   /** On the claim page, for these shops. */
-  claimLine: "You'll add your UEN in Kitchen Setup before going live.",
+  claimLine: "Your UEN is optional: you can add it in Kitchen Setup.",
   rpcFailed: "We couldn't save your UEN. Please check it and try again.",
 } as const;
 
 export type KitchenUenState =
   /** Home Cook, or no approved application: nothing changes. */
   | { kind: "not-needed" }
-  /** Needs a UEN, none saved, kitchen not live: show the field. */
+  /** Can carry a UEN, none saved, kitchen not live: show the optional field. */
   | { kind: "missing" }
   /** UEN saved, kitchen not live yet. */
   | { kind: "saved"; uen: string }
@@ -45,12 +41,12 @@ export function kitchenUenState({
   kitchenUen,
   isLive,
 }: {
-  /** The latest APPROVED cook application; null if there is none. A null type isn't Home Cook, so it needs a UEN. */
+  /** The latest APPROVED cook application; null if there is none. A null type isn't Home Cook, so it can carry a UEN. */
   approvedApp: { business_type: string | null } | null;
   kitchenUen: string | null | undefined;
   isLive: boolean;
 }): KitchenUenState {
-  if (!approvedApp || !requiresBusinessUen(approvedApp.business_type ?? "")) return { kind: "not-needed" };
+  if (!approvedApp || !asksForBusinessUen(approvedApp.business_type ?? "")) return { kind: "not-needed" };
   const uen = kitchenUen?.trim() || null;
   if (isLive) return { kind: "locked", uen };
   return uen ? { kind: "saved", uen } : { kind: "missing" };
@@ -60,40 +56,35 @@ type RpcError = { message?: string; details?: string; code?: string } | null;
 export type UenRpc = (fn: "set_my_business_uen", args: { p_uen: string }) => PromiseLike<{ data: unknown; error: RpcError }>;
 
 export type UenStepResult =
-  /** Send is_live: true with the kitchen save. */
-  | { goLive: true; savedUen?: string }
-  /** Don't send is_live (the kitchen stays not live); everything else still saves. `error` goes under the UEN field. */
-  | { goLive: false; error: string | null };
+  /** Go on with the save (and go live). `savedUen` when a UEN was just added. */
+  | { ok: true; savedUen?: string }
+  /** A typed UEN wasn't accepted: nothing is saved; `error` goes under the UEN field. */
+  | { ok: false; error: string };
 
 /**
- * Runs before the kitchen save. Only a "missing" UEN does anything: an empty
- * box saves the rest without going live; a badly formatted one is caught
- * here with the same rule as the application form; otherwise
- * set_my_business_uen is called, and its plain-words error is shown as is.
+ * Runs before anything is written. Only a "missing" UEN with something typed
+ * does anything: it's checked with the same rule as the application form,
+ * then saved with set_my_business_uen (its plain-words error is shown as is).
+ * An empty box never stops the save, and never stops going live.
  */
 export async function runUenStep(state: KitchenUenState, input: string, rpc: UenRpc): Promise<UenStepResult> {
-  if (state.kind !== "missing") return { goLive: true };
+  if (state.kind !== "missing") return { ok: true };
   const uen = normalizeBusinessUen(input);
-  if (!uen) return { goLive: false, error: null };
+  if (!uen) return { ok: true };
   // Any non-Home Cook type gives the same format check.
   const problem = businessUenProblem("Hawker", uen);
-  if (problem) return { goLive: false, error: problem };
+  if (problem) return { ok: false, error: problem };
   try {
     const { data, error } = await rpc("set_my_business_uen", { p_uen: uen });
     if (error) {
       console.error("KitchenSetupForm: set_my_business_uen failed", error);
-      return { goLive: false, error: error.message?.trim() || error.details?.trim() || KITCHEN_UEN_COPY.rpcFailed };
+      return { ok: false, error: error.message?.trim() || error.details?.trim() || KITCHEN_UEN_COPY.rpcFailed };
     }
-    return { goLive: true, savedUen: typeof data === "string" && data.trim() ? data.trim() : uen };
+    return { ok: true, savedUen: typeof data === "string" && data.trim() ? data.trim() : uen };
   } catch (e) {
     console.error("KitchenSetupForm: set_my_business_uen threw", e);
-    return { goLive: false, error: KITCHEN_UEN_COPY.rpcFailed };
+    return { ok: false, error: KITCHEN_UEN_COPY.rpcFailed };
   }
-}
-
-/** The is_live part of the kitchen row: true only once the UEN is in; otherwise left out. */
-export function isLiveField(step: UenStepResult): { is_live?: true } {
-  return step.goLive ? { is_live: true } : {};
 }
 
 
@@ -125,7 +116,7 @@ export async function loadApprovedBusinessType(
 }
 
 /**
- * The claim page's "You'll add your UEN…" line: a shop that isn't Home Cook
+ * The claim page's "Your UEN is optional…" line: a shop that isn't Home Cook
  * and has no UEN yet. The preview carries the kitchen category (set by HQ
  * from the application type), not the application itself.
  */

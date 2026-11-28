@@ -14,7 +14,7 @@ import type { Kitchen, KitchenPrivate, MenuItem, MerchantCategory, CuisineType, 
 import { saveKitchenRow } from "@/lib/kitchen-private";
 import { kitchenPaynowCheck } from "@/lib/paynow-details";
 import { PAYNOW_TO_GO_LIVE } from "@/lib/claim-copy";
-import { KITCHEN_UEN_COPY, isLiveField, runUenStep, type KitchenUenState } from "@/lib/kitchen-uen";
+import { KITCHEN_UEN_COPY, runUenStep, type KitchenUenState } from "@/lib/kitchen-uen";
 import type { KitchenDefaults } from "@/lib/partner-routing";
 import { KITCHEN_TERMS, MERCHANT_CATEGORIES, isValidPostalCode } from "@/lib/kitchen-profile";
 import { NEW_TAB, PRIVACY_LINK_LABEL, PRIVACY_URL, TERMS_LINK_LABEL, TERMS_URL } from "@/lib/legal-links";
@@ -481,12 +481,16 @@ export function KitchenSetupForm({
     }
     if (location.foundAddress) setFoundAddress({ postal, address: location.foundAddress });
 
-    // The UEN first (shops that need one): the database won't let the
-    // kitchen go live without it. If it's missing or not accepted, the rest
-    // still saves, just without is_live, and its error shows under the box.
+    // The optional UEN first, before anything is written: it never blocks
+    // going live. An empty box is fine; a typed one must be accepted, or
+    // nothing is saved and its error shows under the box (clear it to go on).
     const uenStep = await runUenStep(uenState, uenInput, (fn, args) => supabase.rpc(fn, args));
-    setUenError(uenStep.goLive ? null : uenStep.error);
-    if (uenStep.goLive && uenStep.savedUen) {
+    setUenError(uenStep.ok ? null : uenStep.error);
+    if (!uenStep.ok) {
+      setError(KITCHEN_UEN_COPY.notSaved);
+      return;
+    }
+    if (uenStep.savedUen) {
       setUenState({ kind: "saved", uen: uenStep.savedUen });
       setUenInput("");
     }
@@ -504,8 +508,8 @@ export function KitchenSetupForm({
       // Any non-null value means "ticked" — the DB stamps its own now()
       // the first time and keeps that original timestamp afterwards.
       acknowledged_terms_at: new Date().toISOString(),
-      // true only once any UEN the shop needs is in; otherwise not sent.
-      ...isLiveField(uenStep),
+      // PayNow is checked above (and by the database); the UEN never blocks Live.
+      is_live: true,
     });
     if (kitchenError) throw kitchenError;
 
@@ -581,10 +585,9 @@ export function KitchenSetupForm({
       return;
     }
 
-    // Saved, but not live because of the UEN, or the location couldn't be
-    // confirmed: stay here so the owner sees why.
+    // Saved, but the location couldn't be confirmed: stay here so the owner sees why.
     const stayNotice = savedNotice({
-      uenNote: uenStep.goLive ? null : KITCHEN_UEN_COPY.savedNotLive,
+      uenNote: null,
       locationUnconfirmed: location.unconfirmed,
     });
     if (stayNotice) {
@@ -689,10 +692,9 @@ export function KitchenSetupForm({
             </button>
           </div>
         )}
-        {/* A saved kitchen that isn't live yet (e.g. a shop just claimed from Kopi Boy, no PayNow): saving with PayNow puts it live. */}
-        {/* While a needed UEN is missing, the note asks for the UEN (and PayNow) instead. */}
+        {/* A saved kitchen that isn't live yet (e.g. a shop just claimed from Kopi Boy, no PayNow): saving with PayNow puts it live. The UEN is optional and never asked for here. */}
         {existingKitchen && !existingKitchen.is_live && (() => {
-          const note = uenState.kind === "missing" ? KITCHEN_UEN_COPY.banner : PAYNOW_TO_GO_LIVE;
+          const note = PAYNOW_TO_GO_LIVE;
           return (
             <div
               role="status"
@@ -702,7 +704,7 @@ export function KitchenSetupForm({
               <p className="font-display text-lg font-bold" style={{ color: "var(--kb-ink)" }}>{note.title}</p>
               <p className="mt-1 text-base leading-7" style={{ color: "var(--kb-ink)" }}>{note.message}</p>
               <a
-                href={uenState.kind === "missing" ? "#uen" : "#paynow"}
+                href="#paynow"
                 className="mt-2 inline-flex min-h-11 items-center text-base font-bold underline"
                 style={{ color: "var(--kb-purple)" }}
               >
@@ -1142,10 +1144,10 @@ function removalText(a: AffectedDeal, names: (ids: string[]) => string): string 
 }
 
 /**
- * Business UEN, for shops whose approved application isn't Home Cook. Missing
- * (not live): a box with why it's needed. Saved but not live: shown read-only.
- * Live: read-only, and HQ changes it (the database refuses owner changes).
- * Home Cook and anyone else: nothing.
+ * Business UEN (optional), for shops whose approved application isn't Home
+ * Cook. Missing (not live): an optional box. Saved but not live: shown
+ * read-only. Live: read-only, and HQ adds or changes it (the database refuses
+ * owner changes). Home Cook and anyone else: nothing. Never blocks Live.
  */
 function KitchenUenField({
   state,
@@ -1161,7 +1163,7 @@ function KitchenUenField({
   if (state.kind === "not-needed") return null;
   if (state.kind === "missing") {
     return (
-      <div id="uen" className="scroll-mt-6 rounded-2xl border p-4" style={{ borderColor: "rgba(245,158,11,0.40)", background: "rgba(245,158,11,0.08)" }}>
+      <div id="uen" className="scroll-mt-6 rounded-2xl border p-4" style={{ borderColor: "var(--kb-line)", background: "var(--kb-field)" }}>
         <p className="font-display text-base font-bold" style={{ color: "var(--kb-ink)" }}>{KITCHEN_UEN_COPY.title}</p>
         <p className="mt-0.5 text-sm" style={{ color: "var(--kb-ink-soft)" }}>{KITCHEN_UEN_COPY.why}</p>
         <Field label={KITCHEN_UEN_COPY.label} className="mt-3">

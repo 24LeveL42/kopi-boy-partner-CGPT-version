@@ -24,7 +24,7 @@ interface KitchenPageData {
   items: MenuItem[];
   /** Add-ons by dish id; null = they couldn't be read (see below). */
   addons: Record<string, SavedGroup[]> | null;
-  /** The latest approved cook application (same rule as the database); decides whether a UEN is needed. */
+  /** The latest approved cook application (same rule as the database); decides whether the optional UEN box is shown. */
   approvedApp: { business_type: string | null } | null;
 }
 
@@ -53,8 +53,8 @@ async function readKitchenPage(supabase: SupabaseClient, userId: string, signal:
       .order("created_at", { ascending: true })
       .abortSignal(signal)
       .returns<MenuItem[]>(),
-    // Never guessed: a failed read retries, then shows "Try again", so a shop
-    // that needs a UEN is never sent is_live: true without one.
+    // Never guessed: a failed read retries, then shows "Try again". It only
+    // decides whether the optional UEN box is shown; the UEN never blocks Live.
     loadApprovedBusinessType(supabase, userId, signal),
   ]);
 
