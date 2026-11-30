@@ -16,7 +16,7 @@ import { kitchenPaynowCheck } from "@/lib/paynow-details";
 import { PAYNOW_TO_GO_LIVE } from "@/lib/claim-copy";
 import { KITCHEN_UEN_COPY, runUenStep, type KitchenUenState } from "@/lib/kitchen-uen";
 import type { KitchenDefaults } from "@/lib/partner-routing";
-import { KITCHEN_TERMS, MERCHANT_CATEGORIES, isValidPostalCode } from "@/lib/kitchen-profile";
+import { BAKERY_MOVED_NOTE, KITCHEN_TERMS, MERCHANT_CATEGORIES, isRetiredCategory, isValidPostalCode, normalizeCategory } from "@/lib/kitchen-profile";
 import { NEW_TAB, PRIVACY_LINK_LABEL, PRIVACY_URL, TERMS_LINK_LABEL, TERMS_URL } from "@/lib/legal-links";
 import { regionLabel, type RegionCode } from "@/lib/ride-regions";
 import { lookupKitchenPostalCode } from "@/lib/kitchen-location-actions";
@@ -153,7 +153,10 @@ export function KitchenSetupForm({
   const supabase = createClient();
 
   const [businessName, setBusinessName] = useState(existingKitchen?.business_name ?? defaults.business_name);
-  const [category, setCategory] = useState<MerchantCategory>(existingKitchen?.category ?? defaults.category);
+  // A kitchen still stored as 'bakery' (no longer offered) opens on Drinks &
+  // Desserts and is saved as that; an unknown value opens on Home Cook.
+  const storedCategory = existingKitchen?.category ?? defaults.category;
+  const [category, setCategory] = useState<MerchantCategory>(normalizeCategory(storedCategory));
   const [cuisineType, setCuisineType] = useState<CuisineType>(existingKitchen?.cuisine_type ?? "chinese");
   const [isHalal, setIsHalal] = useState(existingKitchen?.is_halal ?? false);
   const [businessAddress, setBusinessAddress] = useState(defaults.business_address);
@@ -752,6 +755,11 @@ export function KitchenSetupForm({
                   </option>
                 ))}
               </select>
+              {isRetiredCategory(storedCategory) && (
+                <p className="mt-1 text-xs" style={{ color: "var(--kb-ink-soft)" }}>
+                  {BAKERY_MOVED_NOTE}
+                </p>
+              )}
             </Field>
             <Field label="Cuisine">
               <select

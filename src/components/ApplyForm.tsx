@@ -544,7 +544,7 @@ export function ApplyForm({ userId }: { userId: string }) {
 }
 
 const ROLE_OPTIONS: { role: PartnerRole; title: string; description: string }[] = [
-  { role: "cook", title: "I'm a cook", description: "Home cook, hawker, bakery, vegetarian, or drinks & desserts" },
+  { role: "cook", title: "I'm a cook", description: "Home cook, hawker, restaurant, vegetarian, or drinks & desserts" },
   { role: "rider", title: "I'm a rider", description: "Free registration, no fees — you keep the full delivery fee" },
 ];
 

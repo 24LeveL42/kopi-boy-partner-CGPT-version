@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Logo } from "./Logo";
-import { MERCHANT_CATEGORIES } from "@/lib/kitchen-profile";
+import { categoryLabel } from "@/lib/kitchen-profile";
 import type { ClaimItem, ClaimResultStatus, ClaimShop } from "@/lib/assisted-claim";
 import { isStandaloneApp } from "@/lib/standalone-app";
 import { KITCHEN_UEN_COPY, claimShowsUenLine } from "@/lib/kitchen-uen";
@@ -135,7 +135,7 @@ export function ClaimFlow({ terms, privacy }: { terms: ReactNode; privacy: React
   }
 
   const { shop, items } = view;
-  const category = MERCHANT_CATEGORIES.find((c) => c.id === shop.category)?.label ?? shop.category;
+  const category = categoryLabel(shop.category);
   const canClaim = canClaimShop({ ticked, busy });
 
   return (

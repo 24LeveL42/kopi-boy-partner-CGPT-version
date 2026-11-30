@@ -29,7 +29,7 @@ describe("kitchenUenState: which shops see the UEN", () => {
 
   it("not Home Cook, not live, no UEN: the optional field is shown", () => {
     assert.deepEqual(kitchenUenState({ approvedApp: { business_type: "Hawker" }, kitchenUen: null, isLive: false }), { kind: "missing" });
-    assert.deepEqual(kitchenUenState({ approvedApp: { business_type: "Bakery" }, kitchenUen: "  ", isLive: false }), { kind: "missing" });
+    assert.deepEqual(kitchenUenState({ approvedApp: { business_type: "Restaurant" }, kitchenUen: "  ", isLive: false }), { kind: "missing" });
   });
 
   it("an approved application with no type isn't Home Cook, so it gets the optional field too", () => {
@@ -111,7 +111,7 @@ describe("runUenStep: the optional UEN, before anything is written", () => {
 
 describe("business-uen: optional for every type, checked when typed", () => {
   it("an empty UEN is fine for every type; Home Cook is never asked", () => {
-    for (const t of ["Hawker", "Bakery", "Vegetarian", "Drinks & Desserts", "Home Cook"]) {
+    for (const t of ["Hawker", "Restaurant", "Vegetarian", "Drinks & Desserts", "Home Cook", "Bakery"]) {
       assert.equal(businessUenProblem(t, ""), null);
       assert.equal(businessUenProblem(t, "   "), null);
     }
@@ -179,7 +179,7 @@ describe("loadApprovedBusinessType: same rule as the database", () => {
 describe("the claim page line", () => {
   it("not Home Cook and no UEN: shown", () => {
     assert.equal(claimShowsUenLine({ category: "hawker", business_uen: null }), true);
-    assert.equal(claimShowsUenLine({ category: "bakery", business_uen: " " }), true);
+    assert.equal(claimShowsUenLine({ category: "restaurant", business_uen: " " }), true);
   });
   it("Home Cook, or a UEN already there: not shown", () => {
     assert.equal(claimShowsUenLine({ category: "home-cook", business_uen: null }), false);

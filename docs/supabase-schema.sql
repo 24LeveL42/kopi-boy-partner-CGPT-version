@@ -100,7 +100,7 @@ create table if not exists public.cook_applications (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references auth.users(id) on delete cascade,
   business_name text not null,
-  business_type text, -- e.g. "Home Cook", "Hawker", "Bakery", "Small Business"
+  business_type text, -- the category label, e.g. "Home Cook", "Hawker", "Restaurant"; older rows may hold "Bakery" or "Small Business" (section 31)
   description text,
   neighbourhood text,
   paynow_uen text,
@@ -1046,8 +1046,10 @@ alter table public.picker_applications add column if not exists photo_url text;
 
 -- ----------------------------------------------------------------------------
 -- 26. BUSINESS UEN ON COOK APPLICATIONS
--- Every business type except 'Home Cook' (Hawker, Bakery, Small Business)
--- must give its ACRA Business Registration Number; home cooks never carry
+-- Every business type except 'Home Cook' (Hawker, Restaurant, Vegetarian,
+-- Drinks & Desserts, and older labels such as Bakery or Small Business)
+-- may give its ACRA Business Registration Number (optional since
+-- docs/supabase-uen-optional.sql in Kopi Boy Boss); home cooks never carry
 -- one. This is a NEW column, deliberately not a reuse of the old
 -- `paynow_uen`: that one is payment details (and has lived on kitchens as
 -- paynow_type/paynow_value since section 17), whereas a registration number
@@ -1068,12 +1070,12 @@ alter table public.picker_applications add column if not exists photo_url text;
 -- ----------------------------------------------------------------------------
 alter table public.cook_applications add column if not exists business_uen text;
 
--- Assisted onboarding (Kopi Boy Boss, docs/supabase-assisted-uen-later.sql,
--- installed live): the null-UEN branch below lets one insert through with
--- no UEN, only for the claim of an HQ-made shop (flag kb_assist.uen_pending
--- on, not anon/authenticated, status approved). The owner adds the UEN in
--- Kitchen Setup (set_my_business_uen) and the kitchen can't go live without
--- it (y_kitchen_live_needs_uen). This text is exactly the live one: keep it
+-- UEN OPTIONAL (Kopi Boy Boss, docs/supabase-uen-optional.sql): a missing
+-- UEN is accepted for every business type; a UEN that is given must be a
+-- valid one, and a Home Cook's is cleared. (The earlier claim-only exemption,
+-- flag kb_assist.uen_pending, is no longer needed; the claim still sets it,
+-- harmlessly.) The UEN never blocks going live; PayNow does
+-- (y_kitchen_live_needs_paynow). This text is exactly the live one: keep it
 -- in step with that file, or re-running this section would undo it.
 create or replace function public.check_cook_application_uen()
 returns trigger
@@ -1085,16 +1087,10 @@ begin
 
   if new.business_type is not distinct from 'Home Cook' then
     new.business_uen := null;
-  elsif new.business_uen is null then
-    -- Assisted onboarding only (docs/supabase-assisted-uen-later.sql): the
-    -- claim may create an approved application before the owner has added
-    -- the UEN. All three must hold; anything else needs a UEN, as before.
-    if not (coalesce(current_setting('kb_assist.uen_pending', true), '') = 'on'
-            and current_user not in ('anon', 'authenticated')
-            and new.status = 'approved') then
-      raise exception 'A Business Registration Number (UEN) is required for registered businesses.' using errcode = '23514';
-    end if;
-  elsif new.business_uen !~ '^([0-9]{8}[A-Z]|[0-9]{9}[A-Z]|[TSR][0-9]{2}[A-Z]{2}[0-9]{4}[A-Z])$' then
+  elsif new.business_uen is not null
+        and new.business_uen !~ '^([0-9]{8}[A-Z]|[0-9]{9}[A-Z]|[TSR][0-9]{2}[A-Z]{2}[0-9]{4}[A-Z])$' then
+    -- No UEN is fine for every category (docs/supabase-uen-optional.sql);
+    -- a UEN that is given must be a valid one.
     raise exception 'That doesn''t look like a valid UEN (e.g. 53123456X or 201912345K).' using errcode = '23514';
   end if;
 
@@ -1521,8 +1517,21 @@ grant execute on function public.get_pickup_kitchen_location(uuid) to authentica
 
 -- ----------------------------------------------------------------------------
 -- 31. NEW KITCHEN CATEGORIES
--- The business type list is now exactly: Home Cook, Hawker, Bakery,
--- Vegetarian, Drinks & Desserts. Same drop-and-recreate as section 9 (a check
+-- The business type list offered is now exactly: Home Cook, Hawker,
+-- Restaurant, Vegetarian, Drinks & Desserts (slugs home-cook, hawker,
+-- restaurant, vegetarian, drinks-desserts).
+--
+-- RESTAURANT / BAKERY (installed live): 'restaurant' was added to the check.
+-- Bakery is no longer offered (bakeries sit under Drinks & Desserts), but
+-- 'bakery' STAYS ALLOWED until phase 2, because existing shops may have it.
+-- The Partner app opens a 'bakery' kitchen on Drinks & Desserts and saves it
+-- as 'drinks-desserts'; an application labelled "Bakery" maps there too
+-- (normalizeCategory / categoryForBusinessType in src/lib/kitchen-profile.ts).
+-- Phase 2 (not yet run): move remaining 'bakery' rows to 'drinks-desserts'
+-- and "Bakery" labels to "Drinks & Desserts", then drop 'bakery' from the
+-- check below.
+--
+-- Same drop-and-recreate as section 9 (a check
 -- constraint can't be edited in place; `kitchens_category_check` is the name
 -- Postgres auto-generated for section 6's inline check). Existing rows are
 -- remapped BETWEEN the drop and the re-add so the new constraint can't fail:
@@ -1540,10 +1549,11 @@ alter table public.kitchens drop constraint if exists kitchens_category_check;
 
 update public.kitchens set category = 'drinks-desserts' where category = 'drinks';
 update public.kitchens set category = 'home-cook'
-where category not in ('home-cook', 'hawker', 'bakery', 'vegetarian', 'drinks-desserts');
+where category not in ('home-cook', 'hawker', 'restaurant', 'bakery', 'vegetarian', 'drinks-desserts');
 
+-- 'bakery' is still allowed until phase 2 (see above).
 alter table public.kitchens add constraint kitchens_category_check
-  check (category in ('home-cook', 'hawker', 'bakery', 'vegetarian', 'drinks-desserts'));
+  check (category in ('home-cook', 'hawker', 'restaurant', 'bakery', 'vegetarian', 'drinks-desserts'));
 
 -- ----------------------------------------------------------------------------
 -- 32. HALAL FLAG ON KITCHENS (customer-facing)

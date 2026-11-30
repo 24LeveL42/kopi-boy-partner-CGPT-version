@@ -8,14 +8,21 @@
  * `src/lib/kitchens.ts`).
  */
 
-export type MerchantCategory = "home-cook" | "hawker" | "bakery" | "vegetarian" | "drinks-desserts";
+/** The categories a cook can pick today (MERCHANT_CATEGORIES in kitchen-profile.ts). */
+export type MerchantCategory = "home-cook" | "hawker" | "restaurant" | "vegetarian" | "drinks-desserts";
+/**
+ * What kitchens.category may still hold: the picked categories plus 'bakery',
+ * which the database keeps accepting until phase 2 (schema section 31) but
+ * nobody can pick any more. Read it through normalizeCategory().
+ */
+export type StoredMerchantCategory = MerchantCategory | "bakery";
 export type CuisineType = "chinese" | "halal" | "indian" | "western";
 export type PaynowType = "mobile" | "uen";
 
 export interface Kitchen {
   id: string;
   business_name: string;
-  category: MerchantCategory;
+  category: StoredMerchantCategory;
   cuisine_type: CuisineType;
   /**
    * Public, and derived by the database (schema section 29) from the private

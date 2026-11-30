@@ -6,21 +6,60 @@ import type { MerchantCategory } from "./types-kitchen";
 // acknowledged_terms_at trigger).
 
 /**
- * The five business types, in display order. `label` is what the cook sees
- * and what cook_applications.business_type stores (section 26's UEN trigger
- * compares against 'Home Cook'); `id` is the kitchens.category slug.
+ * The five business types a cook can pick, in display order. `label` is what
+ * the cook sees and what cook_applications.business_type stores (section 26's
+ * UEN trigger compares against 'Home Cook'); `id` is the kitchens.category slug.
+ * Bakery is no longer offered: bakeries sit under Drinks & Desserts.
  */
 export const MERCHANT_CATEGORIES: { id: MerchantCategory; label: string }[] = [
   { id: "home-cook", label: "Home Cook" },
   { id: "hawker", label: "Hawker" },
-  { id: "bakery", label: "Bakery" },
+  { id: "restaurant", label: "Restaurant" },
   { id: "vegetarian", label: "Vegetarian" },
   { id: "drinks-desserts", label: "Drinks & Desserts" },
 ];
 
-/** Kitchen category for an application's business type label; older labels (e.g. "Small Business") fall back to Home Cook. */
+/** Retired categories and where they now sit (the database still accepts 'bakery' until phase 2). */
+const RETIRED_CATEGORIES = new Map<string, MerchantCategory>([["bakery", "drinks-desserts"]]);
+/** Retired business type labels on older applications. */
+const RETIRED_BUSINESS_TYPES = new Map<string, MerchantCategory>([["Bakery", "drinks-desserts"]]);
+
+/** Shown under the Kitchen Setup picker for a kitchen still stored as 'bakery'. */
+export const BAKERY_MOVED_NOTE = "Bakeries now sit under Drinks & Desserts.";
+
+/**
+ * A pickable category for whatever kitchens.category holds: itself if it is
+ * offered, 'bakery' -> 'drinks-desserts', anything else (or nothing) -> Home Cook.
+ */
+export function normalizeCategory(raw: string | null | undefined): MerchantCategory {
+  const found = MERCHANT_CATEGORIES.find((c) => c.id === raw)?.id;
+  if (found) return found;
+  return (raw != null ? RETIRED_CATEGORIES.get(raw) : undefined) ?? "home-cook";
+}
+
+/** True for a stored category nobody can pick any more (today: 'bakery'). */
+export function isRetiredCategory(raw: string | null | undefined): boolean {
+  return raw != null && RETIRED_CATEGORIES.has(raw);
+}
+
+/**
+ * The label to show for a stored category: its own label, the label it moved
+ * to for a retired one, or the raw value for anything unknown (never throws).
+ */
+export function categoryLabel(raw: string | null | undefined): string {
+  const id = isRetiredCategory(raw) ? normalizeCategory(raw) : raw;
+  return MERCHANT_CATEGORIES.find((c) => c.id === id)?.label ?? (raw ?? "");
+}
+
+/**
+ * Kitchen category for an application's business type label. "Bakery" (no
+ * longer offered) moves to Drinks & Desserts; any other older label (e.g.
+ * "Small Business") falls back to Home Cook.
+ */
 export function categoryForBusinessType(businessType: string | null): MerchantCategory {
-  return MERCHANT_CATEGORIES.find((c) => c.label === businessType)?.id ?? "home-cook";
+  const found = MERCHANT_CATEGORIES.find((c) => c.label === businessType)?.id;
+  if (found) return found;
+  return (businessType != null ? RETIRED_BUSINESS_TYPES.get(businessType) : undefined) ?? "home-cook";
 }
 
 export function isValidPostalCode(raw: string): boolean {

@@ -1,5 +1,5 @@
 import type { Profile, CookApplication, RiderApplication } from "./types-auth";
-import type { MerchantCategory } from "./types-kitchen";
+import type { StoredMerchantCategory } from "./types-kitchen";
 import { categoryForBusinessType } from "./kitchen-profile.ts";
 import { paynowPrefill, type PaynowType } from "./paynow-details.ts";
 
@@ -25,7 +25,8 @@ export interface PartnerRoutingInput {
 /** What first-time Kitchen Setup is pre-filled with, taken from the cook application. */
 export interface KitchenDefaults {
   business_name: string;
-  category: MerchantCategory;
+  /** May be a retired 'bakery' from an existing kitchen; Kitchen Setup normalises it. */
+  category: StoredMerchantCategory;
   business_address: string;
   postal_code: string;
   latitude: number | null;
