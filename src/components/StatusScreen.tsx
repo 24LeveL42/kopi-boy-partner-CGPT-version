@@ -9,7 +9,8 @@ export function StatusScreen({
   children,
 }: {
   title: string;
-  message: string;
+  /** Optional: a short screen can be just the title. */
+  message?: string;
   tone?: "neutral" | "warning" | "danger";
   /**
    * Offer Sign out — for signed-in dead ends (pending / rejected / blocked), so a wrong account isn't a trap.
@@ -40,9 +41,11 @@ export function StatusScreen({
           <h1 className="mt-4 font-display text-2xl font-bold tracking-tight" style={{ color: "var(--kb-ink)" }}>
             {title}
           </h1>
-          <p className="mt-2 text-sm leading-6" style={{ color: "var(--kb-ink-soft)" }}>
-            {message}
-          </p>
+          {message && (
+            <p className="mt-2 text-sm leading-6" style={{ color: "var(--kb-ink-soft)" }}>
+              {message}
+            </p>
+          )}
           {children && <div className="mt-6 w-full">{children}</div>}
           {signOut && (
             <div className="mt-4 w-full">

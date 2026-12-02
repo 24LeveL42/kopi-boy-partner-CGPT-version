@@ -5,6 +5,7 @@ import { CookOrdersPanel } from "./CookOrdersPanel";
 import { RiderDeliveriesPanel } from "./RiderDeliveriesPanel";
 import { ProfileSummaryCard, type ProfileSummary } from "./ProfileSummaryCard";
 import { RideRegionsPrompt } from "./RideRegionsPrompt";
+import { RiderAnnouncementBanner } from "./RiderAnnouncementBanner";
 import { NOT_LIVE_BANNER } from "@/lib/claim-copy";
 
 function greeting() {
@@ -90,6 +91,8 @@ export function PartnerShell({
             </Link>
           </section>
         )}
+
+        {!isCook && <RiderAnnouncementBanner />}
 
         {!isCook && promptRideRegions && <RideRegionsPrompt />}
 
