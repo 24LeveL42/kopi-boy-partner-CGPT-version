@@ -155,6 +155,25 @@ describe("announcement Markdown subset", () => {
   });
 });
 
+describe("announcement page content", () => {
+  const page = readFileSync("src/app/announcements/[id]/page.tsx", "utf8");
+
+  it("the title is only a visually hidden h1 (the body carries its own headline)", () => {
+    const titles = [...page.matchAll(/\{announcement\.title\}/g)];
+    assert.equal(titles.length, 1, "title rendered exactly once");
+    assert.match(page, /<h1 className="sr-only">\{announcement\.title\}<\/h1>/);
+    assert.equal([...page.matchAll(/<h1\b/g)].length, 1, "no other h1");
+  });
+
+  it("shows only the body and the acknowledge button", () => {
+    const article = /<article[^>]*>([\s\S]*?)<\/article>/.exec(page)?.[1] ?? "";
+    const visible = article.replace(/\{\/\*[\s\S]*?\*\/\}/g, "").replace(/<h1 className="sr-only">[^<]*<\/h1>/, "");
+    const elements = [...visible.matchAll(/<([A-Za-z][\w.]*)/g)].map((m) => m[1]);
+    assert.deepEqual(elements.sort(), ["AnnouncementAcknowledge", "AnnouncementBody", "div"]);
+    assert.doesNotMatch(visible, /published_at|announcement\.title/);
+  });
+});
+
 describe("wording", () => {
   it("button label is exactly as specified", () => {
     assert.equal(ACK_BUTTON_LABEL, "I HAVE READ & ACKNOWLEDGED");

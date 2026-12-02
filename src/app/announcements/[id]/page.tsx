@@ -43,12 +43,9 @@ export default async function AnnouncementPage({ params }: { params: Promise<{ i
           </header>
           <main className="mx-auto max-w-2xl px-4 pb-8 pt-4 sm:px-6">
             <article className="partner-surface rounded-[28px] p-5 sm:p-7">
-              <h1 className="break-words font-display text-2xl font-bold tracking-tight sm:text-3xl" style={{ color: "var(--kb-ink)" }}>
-                {announcement.title}
-              </h1>
-              <div className="mt-4">
-                <AnnouncementBody body={announcement.body} />
-              </div>
+              {/* The body carries its own headline: the title is for screen readers only. */}
+              <h1 className="sr-only">{announcement.title}</h1>
+              <AnnouncementBody body={announcement.body} />
               <div className="mt-8">
                 <AnnouncementAcknowledge announcementId={announcement.id} initialAcknowledgedAt={acknowledgedAt} />
               </div>
