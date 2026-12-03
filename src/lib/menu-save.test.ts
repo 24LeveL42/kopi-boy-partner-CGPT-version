@@ -249,7 +249,9 @@ describe("Kitchen page and Kitchen Setup: visible dishes only (source)", async (
     assert.match(f, /\.from\("menu_items"\)\.update\(fields\)\.eq\("id", id\)\.eq\("kitchen_id", userId\)\.eq\("is_hidden", false\)/);
     assert.match(f, /\.from\("menu_items"\) \.delete\(\) \.in\("id", plan\.deleteIds\) \.eq\("kitchen_id", userId\) \.eq\("is_hidden", false\)/);
     assert.equal(f.match(/\.from\("menu_items"\)\s*\.delete\(\)/g)?.length, 1);
-    assert.equal(f.match(/\.from\("menu_items"\)\s*\.update\(/g)?.length, 1);
+    // The menu save's update, plus the Sold out switch's own update (sold_out only, also visible dishes only).
+    assert.equal(f.match(/\.from\("menu_items"\)\s*\.update\(/g)?.length, 2);
+    assert.match(f, /\.from\("menu_items"\) \.update\(\{ sold_out: soldOut \}\) \.eq\("id", dishId\) \.eq\("kitchen_id", userId\) \.eq\("is_hidden", false\)/);
   });
 
   it("new dishes are saved visible; is_hidden is never set to true or upserted", () => {

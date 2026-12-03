@@ -64,4 +64,10 @@ export interface MenuItem {
    * except false on a new dish.
    */
   is_hidden: boolean;
+  /**
+   * The cook's Sold out switch (docs/supabase-shop-pause-and-soldout.sql).
+   * Absent until that SQL runs; then the switch isn't shown. Written only by
+   * its own quick update, never by the menu save.
+   */
+  sold_out?: boolean;
 }

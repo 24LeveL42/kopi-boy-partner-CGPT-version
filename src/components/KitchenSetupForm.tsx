@@ -8,6 +8,8 @@ import { PendingLabel, Spinner } from "./Pending";
 import { Logo } from "./Logo";
 import { PartnerMenu } from "./PartnerMenu";
 import { MenuItemAddons } from "./MenuItemAddons";
+import { ShopPauseSwitch } from "./ShopPauseSwitch";
+import { Toggle } from "./Toggle";
 import { FormField as Field } from "./FormField";
 import { useBackHandler, useCancelHandler } from "./AppChrome";
 import type { Kitchen, KitchenPrivate, MenuItem, MerchantCategory, CuisineType, PaynowType } from "@/lib/types-kitchen";
@@ -22,6 +24,7 @@ import { regionLabel, type RegionCode } from "@/lib/ride-regions";
 import { lookupKitchenPostalCode } from "@/lib/kitchen-location-actions";
 import { kitchenAddressRow, planKitchenLocation, postalLookupError, savedNotice } from "@/lib/kitchen-location-save";
 import { KITCHEN_WELCOME_BANNER } from "@/lib/kitchen-live";
+import { DISH_NOT_FOUND, DISH_SOLD_OUT_COPY, describeQuickSaveResult, toSoldOut } from "@/lib/shop-availability";
 import {
   assignInsertedIds,
   dealsAffectedByRemoval,
@@ -69,13 +72,19 @@ interface DraftItem {
   photo_url: string;
   photoUploading: boolean; // local UI state only — never sent to the DB
   addons: GroupDraft[]; // saved separately, after the dish (save_menu_item_options)
+  /**
+   * menu_items.sold_out as saved, for dishes already in the database. Never
+   * part of the form's Save: the Sold out switch writes it on its own.
+   * undefined = not known (new dish, or the column doesn't exist yet): no switch.
+   */
+  sold_out?: boolean;
 }
 
 function emptyItem(): DraftItem {
   return { key: crypto.randomUUID(), name: "", price: "", photo_url: "", photoUploading: false, addons: [] };
 }
 
-function draftFromSaved(i: SavedMenuItem, addons: Record<string, SavedGroup[]>): DraftItem {
+function draftFromSaved(i: SavedMenuItem & { sold_out?: unknown }, addons: Record<string, SavedGroup[]>): DraftItem {
   return {
     key: i.id,
     id: i.id,
@@ -84,6 +93,7 @@ function draftFromSaved(i: SavedMenuItem, addons: Record<string, SavedGroup[]>):
     photo_url: i.photo_url ?? "",
     photoUploading: false,
     addons: draftsFromSaved(addons[i.id] ?? []),
+    sold_out: toSoldOut(i),
   };
 }
 
@@ -114,6 +124,7 @@ export function KitchenSetupForm({
   existingAddons = {},
   region = null,
   uenState: initialUenState = { kind: "not-needed" },
+  acceptingOrders = null,
   onCancel,
 }: {
   userId: string;
@@ -142,6 +153,11 @@ export function KitchenSetupForm({
    * (src/lib/kitchen-uen.ts). "not-needed" (the default) changes nothing.
    */
   uenState?: KitchenUenState;
+  /**
+   * kitchens.accepting_orders (src/lib/shop-availability.ts). null = not
+   * known (column not there yet, or unreadable): the pause switch is hidden.
+   */
+  acceptingOrders?: boolean | null;
   /** Where Cancel goes. Defaults to Home; first-time setup (which *is* Home) passes its own. */
   onCancel?: () => void;
 }) {
@@ -666,6 +682,31 @@ export function KitchenSetupForm({
     return null;
   }
 
+  // The Sold out switch on a saved dish: saved now, on its own, and only the
+  // sold_out column. Limited to this cook's visible dishes, like the menu save.
+  const [dishSoldOutPending, setDishSoldOutPending] = useState<Record<string, boolean>>({});
+  const [dishSoldOutErrors, setDishSoldOutErrors] = useState<Record<string, string>>({});
+  async function quickDishSoldOut(itemKey: string, dishId: string, soldOut: boolean) {
+    if (dishSoldOutPending[itemKey]) return;
+    setDishSoldOutPending((p) => ({ ...p, [itemKey]: true }));
+    setDishSoldOutErrors((e) => withoutKey(e, itemKey));
+    const { data, error: updateError } = await supabase
+      .from("menu_items")
+      .update({ sold_out: soldOut })
+      .eq("id", dishId)
+      .eq("kitchen_id", userId)
+      .eq("is_hidden", false)
+      .select("id");
+    setDishSoldOutPending((p) => withoutKey(p, itemKey));
+    const message = describeQuickSaveResult(updateError, data, DISH_NOT_FOUND);
+    if (message) {
+      if (updateError) console.error("KitchenSetupForm: couldn't change dish sold out", updateError);
+      setDishSoldOutErrors((e) => ({ ...e, [itemKey]: message }));
+      return;
+    }
+    setItems((prev) => prev.map((it) => (it.key === itemKey ? { ...it, sold_out: soldOut } : it)));
+  }
+
   return (
     <div className="kb-page min-h-page">
       <div className="relative mx-auto max-w-md px-5 py-6">
@@ -716,6 +757,8 @@ export function KitchenSetupForm({
             </div>
           );
         })()}
+        {/* Outside the form: switching it saves at once and never marks the form as changed. */}
+        {isEdit && acceptingOrders !== null && <ShopPauseSwitch userId={userId} initial={acceptingOrders} />}
         <div className="text-center">
           <span className="kb-pill mb-2">Kitchen partner</span>
         </div>
@@ -957,6 +1000,27 @@ export function KitchenSetupForm({
                     </span>
                   )}
                 </div>
+                {it.id && it.sold_out !== undefined && (
+                  <div data-testid="dish-sold-out">
+                    <div className="flex items-center gap-2">
+                      <Toggle
+                        label={DISH_SOLD_OUT_COPY.label}
+                        checked={it.sold_out}
+                        disabled={!!dishSoldOutPending[it.key]}
+                        onChange={() => void quickDishSoldOut(it.key, it.id as string, !it.sold_out)}
+                      />
+                      {dishSoldOutPending[it.key] && <Spinner size={12} />}
+                    </div>
+                    <p className="text-xs" style={{ color: "var(--kb-ink-soft)" }}>
+                      {DISH_SOLD_OUT_COPY.hint}
+                    </p>
+                    {dishSoldOutErrors[it.key] && (
+                      <p role="alert" className="mt-1 text-xs font-medium" style={{ color: "var(--kb-danger)" }}>
+                        {dishSoldOutErrors[it.key]}
+                      </p>
+                    )}
+                  </div>
+                )}
                 {addonsAvailable ? (
                   <MenuItemAddons
                     groups={it.addons}
@@ -1205,4 +1269,10 @@ function KitchenUenField({
       )}
     </div>
   );
+}
+
+function withoutKey<T>(record: Record<string, T>, key: string): Record<string, T> {
+  const next = { ...record };
+  delete next[key];
+  return next;
 }

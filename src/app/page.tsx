@@ -18,6 +18,7 @@ import { BLOCKED_SCREEN_COPY } from "@/lib/admin-messages";
 import { resolvePartnerScreen } from "@/lib/partner-routing";
 import { loadPartnerState, loadUser } from "@/lib/partner-state";
 import { withTimeout } from "@/lib/load-timeout";
+import { isShopPaused, loadAcceptingOrders } from "@/lib/shop-availability";
 import {
   APPROVAL_FINISHING_COPY,
   COOK_PRICING_LINE,
@@ -54,6 +55,12 @@ export default async function Home() {
   const promptRideRegions =
     (isRiderView || isPendingRider) &&
     shouldPromptForRideRegions(await withTimeout(() => loadMyRideRegions(supabase, user.id)).catch(() => null));
+
+  // A paused shop gets a banner on the cook's dashboard, so it isn't forgotten.
+  // Never blocking: a failed or slow read (or no column yet) shows no banner.
+  const isCookView = screen.kind === "partner-shell" && screen.view === "cook";
+  const shopPaused =
+    isCookView && isShopPaused(await withTimeout(() => loadAcceptingOrders(supabase, user.id)).catch(() => null));
 
   // One-time "You're approved" confetti + card, for cooks and riders.
   const celebration = approvalCelebrationFor(screen, profile);
@@ -141,6 +148,7 @@ export default async function Home() {
               businessName={screen.view === "cook" ? kitchen?.business_name ?? null : null}
               promptRideRegions={promptRideRegions}
               kitchenNotLive={screen.view === "cook" && kitchen?.is_live === false}
+              shopPaused={shopPaused}
               riderProfile={
                 screen.view === "rider"
                   ? { fullName: profile?.full_name ?? null, phone: profile?.phone ?? null, photoUrl: profile?.photo_url ?? null }

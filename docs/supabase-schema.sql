@@ -1737,3 +1737,25 @@ where p.role = 'customer'
 -- kitchen_addresses still makes it recompute when a cook's postal code
 -- changes.
 -- ----------------------------------------------------------------------------
+
+-- ----------------------------------------------------------------------------
+-- 37. PAUSE ORDERS AND SOLD-OUT DISHES — see docs/supabase-shop-pause-and-soldout.sql
+-- Run that file: it adds the two columns below with their column grants and
+-- the place_order / compute_order_pricing checks, in one transaction. The
+-- columns and grants are repeated here so the schema shows them; the grants
+-- always go with the columns (both tables use column-level grants, so a
+-- column without them breaks every select("*") on its table).
+--   kitchens.accepting_orders — the cook's "Taking orders" switch. false =
+--     paused: still listed, but place_order raises kitchen_paused. Set only
+--     by its own quick update in the Partner app, never by the kitchen save
+--     (which always sets is_live back to true).
+--   menu_items.sold_out — the cook's per-dish "Sold out" switch.
+--     compute_order_pricing raises item_unavailable for a sold-out (or
+--     HQ-hidden) dish.
+-- ----------------------------------------------------------------------------
+alter table public.kitchens add column if not exists accepting_orders boolean not null default true;
+alter table public.menu_items add column if not exists sold_out boolean not null default false;
+grant select (accepting_orders) on public.kitchens to anon, authenticated;
+grant insert (accepting_orders), update (accepting_orders) on public.kitchens to authenticated;
+grant select (sold_out) on public.menu_items to anon, authenticated;
+grant insert (sold_out), update (sold_out) on public.menu_items to authenticated;

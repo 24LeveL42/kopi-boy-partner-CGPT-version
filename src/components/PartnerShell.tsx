@@ -7,6 +7,7 @@ import { ProfileSummaryCard, type ProfileSummary } from "./ProfileSummaryCard";
 import { RideRegionsPrompt } from "./RideRegionsPrompt";
 import { RiderAnnouncementBanner } from "./RiderAnnouncementBanner";
 import { NOT_LIVE_BANNER } from "@/lib/claim-copy";
+import { SHOP_PAUSE_COPY } from "@/lib/shop-availability";
 
 function greeting() {
   const hour = new Date().getHours();
@@ -21,6 +22,7 @@ export function PartnerShell({
   businessName,
   promptRideRegions = false,
   kitchenNotLive = false,
+  shopPaused = false,
 }: {
   userId: string;
   defaultView: "cook" | "rider";
@@ -31,6 +33,8 @@ export function PartnerShell({
   promptRideRegions?: boolean;
   /** Cook whose kitchens.is_live is false (e.g. a shop just claimed, no PayNow yet): the "not live yet" banner. */
   kitchenNotLive?: boolean;
+  /** Cook who switched off "Taking orders" (kitchens.accepting_orders = false): the paused banner. */
+  shopPaused?: boolean;
 }) {
   const isCook = defaultView === "cook";
 
@@ -88,6 +92,20 @@ export function PartnerShell({
             </div>
             <Link href="/kitchen#paynow" className="partner-primary inline-flex min-h-12 shrink-0 items-center justify-center rounded-2xl px-5 text-base font-bold">
               {NOT_LIVE_BANNER.action}
+            </Link>
+          </section>
+        )}
+
+        {isCook && shopPaused && (
+          <section
+            role="status"
+            data-testid="shop-paused-banner"
+            className="flex flex-col gap-3 rounded-[24px] border p-5 sm:flex-row sm:items-center sm:justify-between"
+            style={{ borderColor: "rgba(239,68,68,0.45)", background: "rgba(239,68,68,0.08)" }}
+          >
+            <p className="min-w-0 font-display text-lg font-bold leading-7" style={{ color: "var(--kb-ink)" }}>{SHOP_PAUSE_COPY.banner}</p>
+            <Link href="/kitchen" className="partner-primary inline-flex min-h-12 shrink-0 items-center justify-center rounded-2xl px-5 text-base font-bold">
+              {SHOP_PAUSE_COPY.bannerAction}
             </Link>
           </section>
         )}
