@@ -1804,10 +1804,13 @@ grant insert (sold_out), update (sold_out) on public.menu_items to authenticated
 --     docs/supabase-notifications.sql: don't re-run that file's function.)
 --   public.get_pickup_address(order_id): the kitchen's street address, below.
 --
--- Not changed: hide_cook_order / hide_all_cook_past_orders
--- (docs/supabase-hide-past-orders.sql) still only accept cancelled, rejected
--- or delivered-and-paid orders, so a collected pickup order can't be removed
--- from the cook's list yet; the Partner app says so.
+-- Finished orders (a later live update, after the files above):
+-- hide_cook_order / hide_all_cook_past_orders accept a collected pickup order
+-- like a delivered one: cancelled or rejected, or accepted AND paid AND
+-- (a completed delivery OR fulfilment = 'pickup' with collected_at set).
+-- The Customer side's hide_my_order, hide_all_my_past_orders,
+-- archive_old_customer_orders and order_ratable were updated the same way.
+-- This supersedes those functions in docs/supabase-hide-past-orders.sql.
 -- ----------------------------------------------------------------------------
 alter table public.orders add column if not exists fulfilment text not null default 'delivery';
 alter table public.orders add column if not exists collected_at timestamptz;

@@ -50,16 +50,6 @@ export function isCookOrderFinished(order: OrderLike): boolean {
   return order.order_status === "accepted" && order.payment_status === "paid" && Boolean(completedDelivery(order));
 }
 
-/**
- * What the database's hide_cook_order / hide_all_cook_past_orders accept today
- * (docs/supabase-hide-past-orders.sql). They predate self collect, so a
- * handed-over pickup order is finished here but can't be removed yet.
- */
-export function isCookOrderRemovable(order: OrderLike): boolean {
-  if (order.order_status === "cancelled" || order.order_status === "rejected") return true;
-  return order.order_status === "accepted" && order.payment_status === "paid" && Boolean(completedDelivery(order));
-}
-
 export function isRiderJobFinished(job: { status: string }): boolean {
   return job.status === "completed" || job.status === "cancelled";
 }
@@ -129,7 +119,6 @@ export function isMissingHiddenColumn(error: { message: string } | null, column:
 
 export const BLOCKED_ACCOUNT_MESSAGE = "Your account is blocked.";
 export const COOK_NOT_FINISHED_MESSAGE = "Only finished orders can be removed from your list.";
-export const PICKUP_NOT_REMOVABLE_MESSAGE = "Collected self collect orders can't be removed from your list yet.";
 export const RIDER_NOT_FINISHED_MESSAGE = "Only finished jobs can be removed from your list.";
 export const NOT_SET_UP_MESSAGE = "Removing orders isn't switched on yet. Please message Kopi Boy.";
 
@@ -181,8 +170,6 @@ export async function hideCookOrderAs(client: HideClient, userId: string, orderI
     if (error) return { ok: false, error: "Couldn't check this order. Please try again." };
     if (!order) return { ok: false, error: "This order isn't at your kitchen." };
     if (!isCookOrderFinished(order)) return { ok: false, error: COOK_NOT_FINISHED_MESSAGE };
-    // Finished, but the database function doesn't know self collect yet: say so plainly.
-    if (!isCookOrderRemovable(order)) return { ok: false, error: PICKUP_NOT_REMOVABLE_MESSAGE };
 
     return await callHide(client, "hide_cook_order", { p_order_id: orderId });
   } catch {

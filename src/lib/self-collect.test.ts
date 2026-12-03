@@ -17,12 +17,11 @@ import {
 } from "./self-collect.ts";
 import { canShowRequestRider, cookCardStage } from "./cook-order-card.ts";
 import {
-  PICKUP_NOT_REMOVABLE_MESSAGE,
   cookOrderFinishedAt,
   cookOrderOutcome,
+  hideAllCookOrdersAs,
   hideCookOrderAs,
   isCookOrderFinished,
-  isCookOrderRemovable,
 } from "./past-orders.ts";
 import { SELF_COLLECT_NO_RIDER_MESSAGE, requestRiderAs } from "./rider-request.ts";
 
@@ -228,18 +227,79 @@ describe("3. Handed over and paid", () => {
     assert.match(panel, /onHandedOver=\{\(\) => markHandedOver\(o\.id\)\}/);
   });
 
-  it("removing a collected pickup order explains it can't be removed yet (the database function predates it)", async () => {
+  it("a collected pickup order can be removed from the list, like a delivered one", async () => {
     const done = pickup({ collected_at: "2026-12-04T02:00:00Z", payment_status: "paid" });
-    assert.equal(isCookOrderRemovable(done), false);
-    const rpcs: unknown[] = [];
+    const rpcs: { fn: string; args: unknown }[] = [];
     const q = { select: () => q, eq: () => q, maybeSingle: async () => ({ data: done, error: null }) };
+    const profileQ = { select: () => profileQ, eq: () => profileQ, maybeSingle: async () => ({ data: { role: "cook", is_active: true }, error: null }) };
+    const client = {
+      from: (table: string) => (table === "profiles" ? profileQ : q),
+      rpc: async (fn: string, args: unknown) => (rpcs.push({ fn, args }), { error: null }),
+    } as unknown as Parameters<typeof hideCookOrderAs>[0];
+    assert.deepEqual(await hideCookOrderAs(client, "k1", "o1"), { ok: true });
+    assert.deepEqual(rpcs, [{ fn: "hide_cook_order", args: { p_order_id: "o1" } }]);
+    // "Clear all" lets the database pick (it now includes collected pickup orders).
+    assert.deepEqual(await hideAllCookOrdersAs(client, "k1"), { ok: true });
+    assert.deepEqual(rpcs[1], { fn: "hide_all_cook_past_orders", args: undefined });
+  });
+
+  it("a pickup order that isn't collected yet still can't be removed", async () => {
+    const rpcs: unknown[] = [];
+    const q = { select: () => q, eq: () => q, maybeSingle: async () => ({ data: pickup(), error: null }) };
     const profileQ = { select: () => profileQ, eq: () => profileQ, maybeSingle: async () => ({ data: { role: "cook", is_active: true }, error: null }) };
     const client = {
       from: (table: string) => (table === "profiles" ? profileQ : q),
       rpc: async (fn: string) => (rpcs.push(fn), { error: null }),
     } as unknown as Parameters<typeof hideCookOrderAs>[0];
-    assert.deepEqual(await hideCookOrderAs(client, "k1", "o1"), { ok: false, error: PICKUP_NOT_REMOVABLE_MESSAGE });
+    assert.equal((await hideCookOrderAs(client, "k1", "o1")).ok, false);
     assert.equal(rpcs.length, 0);
+  });
+
+  it("past-orders.ts has no self collect removal gate any more", () => {
+    assert.doesNotMatch(src("./past-orders.ts"), /isCookOrderRemovable|PICKUP_NOT_REMOVABLE_MESSAGE|can't be removed from your list yet/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Panel writes and load work for an accepted UNPAID pickup order
+// ---------------------------------------------------------------------------
+describe("panel: an unpaid pickup order can be cooked, readied and shown", () => {
+  const panel = flat(src("../components/CookOrdersPanel.tsx"));
+  // From "function name(" up to the next function in the panel.
+  const fn = (name: string) => {
+    const start = panel.indexOf(`function ${name}(`);
+    return panel.slice(start, panel.indexOf(" function ", start + 10));
+  };
+
+  it("Start Cooking filters only on accepted + not_started, never on payment", () => {
+    const body = fn("startCooking");
+    assert.match(body, /\.update\(\{ preparation_status: "preparing" \}\) \.eq\("id", orderId\) \.eq\("order_status", "accepted"\) \.eq\("preparation_status", "not_started"\)/);
+    assert.doesNotMatch(body, /payment_status/);
+  });
+
+  it("Mark Ready filters only on accepted + preparing, never on payment", () => {
+    const body = fn("markReady");
+    assert.match(body, /\.update\(\{ preparation_status: "ready", ready_at: new Date\(\)\.toISOString\(\) \}\) \.eq\("id", orderId\) \.eq\("order_status", "accepted"\) \.eq\("preparation_status", "preparing"\)/);
+    assert.doesNotMatch(body, /payment_status/);
+  });
+
+  it("the load reads every order of the kitchen (no payment or fulfilment filter) and splits it by isCookOrderFinished", () => {
+    const load = panel.slice(panel.indexOf("const query = (hiddenFilter"), panel.indexOf("let hiddenFilter = true;"));
+    assert.match(load, /\.select\(withOptions \? "\*, order_items/);
+    assert.match(load, /\.eq\("kitchen_id", kitchenId\);/);
+    assert.doesNotMatch(load, /payment_status|fulfilment|collected_at/);
+    assert.match(panel, /const rows = all\.filter\(\(o\) => !isCookOrderFinished\(o\)\);/);
+    assert.match(panel, /setPastOrders\(newestFirst\(all\.filter\(\(o\) => isCookOrderFinished\(o\)\), cookOrderFinishedAt\)\);/);
+    assert.match(panel, /setActiveOrders\(rows\.filter\(\(o\) => o\.order_status === "accepted"\)\);/);
+  });
+
+  it("so an accepted unpaid pickup order is in progress at every stage, and in Past orders once collected", () => {
+    for (const preparation_status of ["not_started", "preparing", "ready"]) {
+      const o = pickup({ preparation_status });
+      assert.equal(isCookOrderFinished(o), false);
+      assert.notEqual(cookCardStage(o as never), "unpaid");
+    }
+    assert.equal(isCookOrderFinished(pickup({ collected_at: "2026-12-04T02:00:00Z", payment_status: "paid" })), true);
   });
 });
 
