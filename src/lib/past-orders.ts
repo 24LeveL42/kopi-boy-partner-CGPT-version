@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { isCollected, isPickup } from "./self-collect.ts";
 
 /**
  * Past orders on the cook's order screen and the rider's jobs screen: which
@@ -22,6 +23,9 @@ type OrderLike = {
   decided_at?: string | null;
   created_at: string;
   delivery_requests?: { status: string; completed_at?: string | null }[] | null;
+  // Self collect (docs/supabase-self-collect.sql); missing = a delivery order.
+  fulfilment?: string | null;
+  collected_at?: string | null;
 };
 
 type JobLike = { status: string; completed_at?: string | null; accepted_at?: string | null; created_at: string };
@@ -30,11 +34,28 @@ function completedDelivery(order: OrderLike) {
   return (order.delivery_requests ?? []).find((r) => r.status === "completed");
 }
 
+/** A self collect order the cook has handed over ("Handed over and paid"). */
+function isCollectedPickup(order: OrderLike): boolean {
+  return order.order_status === "accepted" && isPickup(order) && isCollected(order);
+}
+
 /**
- * Cancelled, rejected, or delivered AND paid. A delivered order the cook
- * hasn't marked paid still needs the "Payment received" button, so it stays active.
+ * Cancelled, rejected, delivered AND paid, or (self collect) handed over. A
+ * delivered order the cook hasn't marked paid still needs the "Payment
+ * received" button, so it stays active.
  */
 export function isCookOrderFinished(order: OrderLike): boolean {
+  if (order.order_status === "cancelled" || order.order_status === "rejected") return true;
+  if (isCollectedPickup(order)) return true;
+  return order.order_status === "accepted" && order.payment_status === "paid" && Boolean(completedDelivery(order));
+}
+
+/**
+ * What the database's hide_cook_order / hide_all_cook_past_orders accept today
+ * (docs/supabase-hide-past-orders.sql). They predate self collect, so a
+ * handed-over pickup order is finished here but can't be removed yet.
+ */
+export function isCookOrderRemovable(order: OrderLike): boolean {
   if (order.order_status === "cancelled" || order.order_status === "rejected") return true;
   return order.order_status === "accepted" && order.payment_status === "paid" && Boolean(completedDelivery(order));
 }
@@ -43,17 +64,27 @@ export function isRiderJobFinished(job: { status: string }): boolean {
   return job.status === "completed" || job.status === "cancelled";
 }
 
-export function cookOrderOutcome(order: OrderLike): "Delivered" | "Cancelled" | "Rejected" {
-  return order.order_status === "cancelled" ? "Cancelled" : order.order_status === "rejected" ? "Rejected" : "Delivered";
+export function cookOrderOutcome(order: OrderLike): "Delivered" | "Collected" | "Cancelled" | "Rejected" {
+  if (order.order_status === "cancelled") return "Cancelled";
+  if (order.order_status === "rejected") return "Rejected";
+  return isCollectedPickup(order) ? "Collected" : "Delivered";
 }
 
 export function riderJobOutcome(job: { status: string }): "Delivered" | "Cancelled" {
   return job.status === "completed" ? "Delivered" : "Cancelled";
 }
 
-/** When it finished, as best the row knows — delivered time, decision time, else when it was placed. */
+/**
+ * When it finished, as best the row knows — delivered or collected time, the
+ * rejection time, else when it was placed.
+ */
 export function cookOrderFinishedAt(order: OrderLike): string {
-  return completedDelivery(order)?.completed_at || (order.order_status === "rejected" && order.decided_at) || order.created_at;
+  return (
+    completedDelivery(order)?.completed_at ||
+    (isCollectedPickup(order) && order.collected_at) ||
+    (order.order_status === "rejected" && order.decided_at) ||
+    order.created_at
+  );
 }
 
 export function riderJobFinishedAt(job: JobLike): string {
@@ -98,6 +129,7 @@ export function isMissingHiddenColumn(error: { message: string } | null, column:
 
 export const BLOCKED_ACCOUNT_MESSAGE = "Your account is blocked.";
 export const COOK_NOT_FINISHED_MESSAGE = "Only finished orders can be removed from your list.";
+export const PICKUP_NOT_REMOVABLE_MESSAGE = "Collected self collect orders can't be removed from your list yet.";
 export const RIDER_NOT_FINISHED_MESSAGE = "Only finished jobs can be removed from your list.";
 export const NOT_SET_UP_MESSAGE = "Removing orders isn't switched on yet. Please message Kopi Boy.";
 
@@ -142,13 +174,15 @@ export async function hideCookOrderAs(client: HideClient, userId: string, orderI
 
     const { data: order, error } = await client
       .from("orders")
-      .select("order_status, payment_status, created_at, delivery_requests(status)")
+      .select("*, delivery_requests(status)")
       .eq("id", orderId)
       .eq("kitchen_id", userId)
       .maybeSingle<OrderLike>();
     if (error) return { ok: false, error: "Couldn't check this order. Please try again." };
     if (!order) return { ok: false, error: "This order isn't at your kitchen." };
     if (!isCookOrderFinished(order)) return { ok: false, error: COOK_NOT_FINISHED_MESSAGE };
+    // Finished, but the database function doesn't know self collect yet: say so plainly.
+    if (!isCookOrderRemovable(order)) return { ok: false, error: PICKUP_NOT_REMOVABLE_MESSAGE };
 
     return await callHide(client, "hide_cook_order", { p_order_id: orderId });
   } catch {

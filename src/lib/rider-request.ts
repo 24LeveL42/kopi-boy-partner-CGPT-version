@@ -54,6 +54,8 @@ export type RequestRiderResult = { ok: true } | { ok: false; error: string };
 
 type RequestClient = Pick<SupabaseClient, "from">;
 
+export const SELF_COLLECT_NO_RIDER_MESSAGE = "This is a self collect order. The customer collects it from your shop, so no rider is needed.";
+
 /**
  * Requests a rider for one of the cook's orders. `now` is the server's clock
  * (never the browser's); the database checks again against its own.
@@ -73,9 +75,11 @@ export async function requestRiderAs(
       .select("*")
       .eq("id", orderId)
       .eq("kitchen_id", kitchenId)
-      .maybeSingle<{ scheduled_for?: string | null }>();
+      .maybeSingle<{ scheduled_for?: string | null; fulfilment?: string | null }>();
     if (orderError) return { ok: false, error: "Couldn't check this order. Please try again." };
     if (!order) return { ok: false, error: "This order isn't at your kitchen." };
+    // Self collect: the customer comes to the shop, so there's no rider to request.
+    if (order.fulfilment === "pickup") return { ok: false, error: SELF_COLLECT_NO_RIDER_MESSAGE };
 
     if (!canRequestRiderAt(order.scheduled_for, now)) {
       return { ok: false, error: `${riderRequestOpensLabel(order.scheduled_for)}.` };

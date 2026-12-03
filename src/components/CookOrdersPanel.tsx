@@ -12,7 +12,8 @@ import type { OrderWithItems } from "@/lib/types-orders";
 import type { DeliveryRiderDetails } from "@/lib/types-delivery";
 import { OrderDeliveryInfo } from "./OrderDeliveryInfo";
 import { CookOrderCard, OrderAmounts, OrderLines, proofState, shortId, type OrderWithDelivery } from "./CookOrderCard";
-import { riderView } from "@/lib/cook-order-card";
+import { cookCardStage, riderView } from "@/lib/cook-order-card";
+import { cancelNoShow as cancelNoShowWrite, cancelReasonText, markHandedOver as markHandedOverWrite } from "@/lib/self-collect";
 import { requestRider as requestRiderAction } from "@/lib/cook-order-actions";
 import { cookOrderFinishedAt, cookOrderOutcome, formatFinishedAt, isCookOrderFinished, isMissingHiddenColumn, newestFirst } from "@/lib/past-orders";
 import { hideAllCookOrders, hideCookOrder } from "@/lib/past-orders-actions";
@@ -28,8 +29,10 @@ export function CookOrdersPanel({ kitchenId }: { kitchenId: string }) {
   const [newOrders, setNewOrders] = useState<OrderWithItems[]>([]);
   // Every accepted order, one card each (CookOrderCard), from payment to delivery.
   const [activeOrders, setActiveOrders] = useState<OrderWithDelivery[]>([]);
-  const awaitingPayment = useMemo(() => activeOrders.filter((o) => o.payment_status === "unpaid"), [activeOrders]);
-  const paidOrders = activeOrders.filter((o) => o.payment_status === "paid");
+  // Waiting for "Payment received" (delivery orders only: self collect pays at the shop).
+  const awaitingPayment = useMemo(() => activeOrders.filter((o) => cookCardStage(o) === "unpaid"), [activeOrders]);
+  // Orders the kitchen can work on: paid delivery orders, and every accepted self collect order.
+  const workableOrders = activeOrders.filter((o) => cookCardStage(o) !== "unpaid");
   const [pastOrders, setPastOrders] = useState<OrderWithDelivery[]>([]);
   const [riderDetails, setRiderDetails] = useState<Record<string, DeliveryRiderDetails>>({});
   const [openChatId, setOpenChatId] = useState<string | null>(null);
@@ -227,6 +230,31 @@ export function CookOrdersPanel({ kitchenId }: { kitchenId: string }) {
     );
   }
 
+  // Self collect writes: the database quietly keeps the old value for a change
+  // it doesn't allow, so these read the row back and return a message unless
+  // the change really happened (src/lib/self-collect.ts).
+  function actChecked(key: string, write: () => Promise<string | null>) {
+    run(key, async () => {
+      setError(null);
+      const message = await write();
+      if (message) {
+        setError(message);
+        return;
+      }
+      await load(true);
+    });
+  }
+
+  // One update: collected_at + payment received. The order then moves to Past orders.
+  function markHandedOver(orderId: string) {
+    actChecked(`${orderId}:collected`, () => markHandedOverWrite(supabase, kitchenId, orderId));
+  }
+
+  // The customer never came: cancel (the database records 'pickup_not_collected').
+  function cancelNoShow(orderId: string) {
+    actChecked(`${orderId}:no-show`, () => cancelNoShowWrite(supabase, kitchenId, orderId));
+  }
+
   // Server action, not a browser insert: a scheduled order can only get a
   // rider from 45 minutes before its time (see rider-request.ts).
   function requestRider(orderId: string) {
@@ -254,8 +282,8 @@ export function CookOrdersPanel({ kitchenId }: { kitchenId: string }) {
       {loadFailed && <PanelLoadError onRetry={() => run("reload", () => load())} pending={isRunning("reload")} disabled={busy} />}
       <div className="grid grid-cols-3 gap-2 sm:gap-3" aria-label="Current order summary">
         <Metric label="Needs attention" value={newOrders.length + awaitingPayment.length} tone="purple" />
-        <Metric label="Preparing" value={paidOrders.filter((o) => o.preparation_status === "preparing").length} tone="teal" />
-        <Metric label="Ready" value={paidOrders.filter((o) => o.preparation_status === "ready").length} tone="neutral" />
+        <Metric label="Preparing" value={workableOrders.filter((o) => o.preparation_status === "preparing").length} tone="teal" />
+        <Metric label="Ready" value={workableOrders.filter((o) => o.preparation_status === "ready").length} tone="neutral" />
       </div>
       {error && (
         <p className="rounded-xl px-3 py-2 text-xs" style={{ background: "#FEF0F0", color: "#B42318" }}>
@@ -334,6 +362,8 @@ export function CookOrdersPanel({ kitchenId }: { kitchenId: string }) {
                   onStartCooking={() => startCooking(o.id)}
                   onMarkReady={() => markReady(o.id)}
                   onRequestRider={() => requestRider(o.id)}
+                  onHandedOver={() => markHandedOver(o.id)}
+                  onCancelNoShow={() => cancelNoShow(o.id)}
                   chatOpen={riderRequestId !== null && openChatId === riderRequestId}
                   onToggleChat={() => setOpenChatId(openChatId === riderRequestId ? null : riderRequestId)}
                   trackingOpen={riderRequestId !== null && trackingId === riderRequestId}
@@ -374,6 +404,8 @@ function Metric({ label, value, tone }: { label: string; value: number; tone: "p
 
 function CookPastOrder({ order }: { order: OrderWithDelivery }) {
   const outcome = cookOrderOutcome(order);
+  // Why it was cancelled, when the database recorded a reason; otherwise just "Cancelled", as before.
+  const reason = outcome === "Cancelled" ? cancelReasonText(order.cancel_reason) : null;
   return (
     <>
       <div className="flex items-start justify-between gap-3">
@@ -385,12 +417,17 @@ function CookPastOrder({ order }: { order: OrderWithDelivery }) {
           <p className="text-sm font-semibold">S${orderTotal(order).toFixed(2)}</p>
           <span
             className="mt-0.5 inline-block rounded-full px-2 py-0.5 text-[10px] font-bold uppercase"
-            style={outcome === "Delivered" ? { background: "#E5F7EF", color: "var(--kb-green-deep)" } : { background: "#FEF0F0", color: "#B42318" }}
+            style={outcome === "Delivered" || outcome === "Collected" ? { background: "#E5F7EF", color: "var(--kb-green-deep)" } : { background: "#FEF0F0", color: "#B42318" }}
           >
             {outcome}
           </span>
         </div>
       </div>
+      {reason && (
+        <p className="mt-1 text-xs font-semibold" style={{ color: "#B42318" }} data-testid="cancel-reason">
+          {reason}
+        </p>
+      )}
       <OrderLines order={order} />
       <OrderDeliveryInfo details={order} />
     </>

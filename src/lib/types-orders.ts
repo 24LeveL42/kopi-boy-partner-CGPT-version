@@ -77,6 +77,14 @@ export interface Order extends OrderDeliveryDetails {
   payment_proof_path: string | null;
   payment_proof_uploaded_at: string | null;
   payment_proof_rejected_at: string | null;
+  // Self collect (docs/supabase-self-collect.sql). Optional: a read without
+  // them (older database) means a delivery order, as before.
+  fulfilment?: "delivery" | "pickup" | null;
+  // Set by the cook's "Handed over and paid" on a ready pickup order.
+  collected_at?: string | null;
+  // Why the order was cancelled: 'not_paid_in_time' (the payment timer) or
+  // 'pickup_not_collected' (the cook's no-show cancel); null otherwise.
+  cancel_reason?: string | null;
 }
 
 export interface OrderWithItems extends Order {

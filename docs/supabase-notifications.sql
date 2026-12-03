@@ -252,6 +252,10 @@ revoke all on function public.notify_user(uuid, text, text, text, text, text, uu
 -- ----------------------------------------------------------------------------
 -- 6. ORDERS -> cook
 -- ----------------------------------------------------------------------------
+-- NOTE: the live notify_on_order_change is now the one in
+-- docs/supabase-self-collect.sql (self collect and cancel_reason wording).
+-- Re-running this older version would bring back "cancelled by the customer"
+-- for every cancel.
 create or replace function public.notify_on_order_change()
 returns trigger
 language plpgsql

@@ -19,11 +19,15 @@ export type CookCardStage = "unpaid" | "not_started" | "preparing" | "ready";
  */
 export type RiderStage = "none" | "requested" | "accepted" | "picked_up" | "delivered" | "released";
 
-type OrderLike = { payment_status: string; preparation_status: string };
+type OrderLike = { payment_status: string; preparation_status: string; fulfilment?: string | null };
 type RequestLike = { status: string; created_at: string; picked_up_at?: string | null };
 
+/**
+ * A self collect (pickup) order skips the "unpaid" stage: the customer pays
+ * cash or PayNow at the shop, so Start Cooking is there as soon as it's accepted.
+ */
 export function cookCardStage(order: OrderLike): CookCardStage {
-  if (order.payment_status !== "paid") return "unpaid";
+  if (order.payment_status !== "paid" && order.fulfilment !== "pickup") return "unpaid";
   if (order.preparation_status === "preparing" || order.preparation_status === "ready") return order.preparation_status;
   return "not_started";
 }
@@ -50,7 +54,10 @@ export function riderView<T extends RequestLike>(requests: T[] | null | undefine
   return { stage: "none" };
 }
 
-/** "Request rider" shows only once the cook has confirmed payment, and only when no rider is live. */
-export function canShowRequestRider(cardStage: CookCardStage, riderStage: RiderStage): boolean {
-  return cardStage !== "unpaid" && (riderStage === "none" || riderStage === "released");
+/**
+ * "Request rider" shows only once the cook has confirmed payment, and only when
+ * no rider is live. Never for a self collect order: the customer comes to the shop.
+ */
+export function canShowRequestRider(cardStage: CookCardStage, riderStage: RiderStage, pickup = false): boolean {
+  return !pickup && cardStage !== "unpaid" && (riderStage === "none" || riderStage === "released");
 }

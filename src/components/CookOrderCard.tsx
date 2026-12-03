@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { PendingLabel } from "./Pending";
 import type { Order, OrderWithItems } from "@/lib/types-orders";
 import type { DeliveryRequest, DeliveryRiderDetails } from "@/lib/types-delivery";
@@ -13,6 +14,7 @@ import { canShowRequestRider, cookCardStage, riderView, type RiderStage } from "
 import { orderDeliveryFee, orderDiscount, orderTotal } from "@/lib/order-amounts";
 import { orderLine } from "@/lib/order-lines";
 import { riderMapProps } from "@/lib/rider-line";
+import { SELF_COLLECT_COPY, canCancelNoShow, canMarkHandedOver, isPickup } from "@/lib/self-collect";
 
 export interface OrderWithDelivery extends OrderWithItems {
   delivery_requests: DeliveryRequest[];
@@ -70,6 +72,8 @@ export function OrderLines({ order }: { order: OrderWithItems }) {
 
 export function OrderAmounts({ order }: { order: Order }) {
   const discount = orderDiscount(order);
+  // Self collect: no delivery fee and no rider, so neither line shows.
+  const pickup = isPickup(order);
   return (
     <div className="mt-3 rounded-xl p-3 text-xs" style={{ background: "var(--kb-field)" }}>
       <div className="flex justify-between" style={{ color: "var(--kb-ink-soft)" }}>
@@ -82,13 +86,17 @@ export function OrderAmounts({ order }: { order: Order }) {
           <span className="shrink-0">-S${discount.toFixed(2)}</span>
         </div>
       )}
-      <div className="mt-1 flex justify-between" style={{ color: "var(--kb-ink-soft)" }}>
-        <span>Delivery fee</span>
-        <span>S${orderDeliveryFee(order).toFixed(2)}</span>
-      </div>
-      <p className="text-[11px]" style={{ color: "var(--kb-ink-soft)" }}>You pay this fee to the rider at pickup.</p>
+      {!pickup && (
+        <>
+          <div className="mt-1 flex justify-between" style={{ color: "var(--kb-ink-soft)" }}>
+            <span>Delivery fee</span>
+            <span>S${orderDeliveryFee(order).toFixed(2)}</span>
+          </div>
+          <p className="text-[11px]" style={{ color: "var(--kb-ink-soft)" }}>You pay this fee to the rider at pickup.</p>
+        </>
+      )}
       <div className="mt-2 flex justify-between border-t pt-2 text-sm font-bold" style={{ borderColor: "#E8DFFF", color: "var(--kb-ink)" }}>
-        <span>Customer pays in total</span>
+        <span>{pickup ? SELF_COLLECT_COPY.amountLabel : "Customer pays in total"}</span>
         <span style={{ color: "var(--kb-purple)" }}>S${orderTotal(order).toFixed(2)}</span>
       </div>
     </div>
@@ -130,6 +138,10 @@ export interface CookOrderCardProps {
   onStartCooking: () => void;
   onMarkReady: () => void;
   onRequestRider: () => void;
+  /** Self collect: "Handed over and paid" (collected_at + payment received, one update). */
+  onHandedOver: () => void;
+  /** Self collect no-show, after the confirm step. */
+  onCancelNoShow: () => void;
   chatOpen: boolean;
   onToggleChat: () => void;
   trackingOpen: boolean;
@@ -144,10 +156,14 @@ export interface CookOrderCardProps {
 export function CookOrderCard(props: CookOrderCardProps) {
   const { order: o, busy, isRunning } = props;
   const stage = cookCardStage(o);
+  const pickup = isPickup(o);
   const rider = riderView(o.delivery_requests);
-  const showRequest = canShowRequestRider(stage, rider.stage);
+  const showRequest = canShowRequestRider(stage, rider.stage, pickup);
   const proof = proofState(o);
   const total = orderTotal(o);
+  // Self collect pays at the shop: "Pay at pickup" until it's handed over and paid.
+  const paid = o.payment_status === "paid";
+  const amountLabel = pickup ? (paid ? "Paid" : "Pay at pickup") : stage === "unpaid" ? "You should receive" : "Paid";
 
   return (
     <div className="partner-order-card rounded-2xl bg-white p-4" style={{ color: "var(--kb-ink)" }}>
@@ -159,10 +175,10 @@ export function CookOrderCard(props: CookOrderCardProps) {
         </div>
         <div className="text-right">
           <p className="text-[10px] font-bold uppercase tracking-[0.12em]" style={{ color: "var(--kb-ink-soft)" }}>
-            {stage === "unpaid" ? "You should receive" : "Paid"}
+            {amountLabel}
           </p>
-          <p className="text-base font-bold" style={{ color: stage === "unpaid" ? "var(--kb-purple)" : "var(--kb-green-deep)" }}>
-            {stage === "unpaid" ? "" : "✓ "}S${total.toFixed(2)}
+          <p className="text-base font-bold" style={{ color: amountLabel === "Paid" ? "var(--kb-green-deep)" : "var(--kb-purple)" }}>
+            {amountLabel === "Paid" ? "✓ " : ""}S${total.toFixed(2)}
           </p>
         </div>
       </div>
@@ -170,7 +186,9 @@ export function CookOrderCard(props: CookOrderCardProps) {
       <OrderDeliveryInfo details={o} />
       <OrderAmounts order={o} />
 
-      {stage === "unpaid" ? (
+      {pickup ? (
+        <SelfCollectActions {...props} />
+      ) : stage === "unpaid" ? (
         <>
           {proof === "current" && (
             <div className="mt-3 flex items-center gap-3 rounded-xl p-2" style={{ background: "var(--kb-tint)" }}>
@@ -279,6 +297,94 @@ export function CookOrderCard(props: CookOrderCardProps) {
       {rider.request && (rider.stage === "accepted" || rider.stage === "picked_up") && (
         <RiderPanel {...props} request={rider.request} />
       )}
+    </div>
+  );
+}
+
+/**
+ * Self collect: Start Cooking → Mark Ready → "Handed over and paid", with no
+ * payment step first (the customer pays cash or PayNow at the shop), no rider
+ * and no PayNow proof. A no-show can be cancelled while it's unpaid.
+ */
+function SelfCollectActions({ order: o, busy, isRunning, onStartCooking, onMarkReady, onHandedOver, onCancelNoShow }: CookOrderCardProps) {
+  const [confirmingNoShow, setConfirmingNoShow] = useState(false);
+  const stage = o.preparation_status;
+  return (
+    <div data-testid="self-collect-actions">
+      <p className="mt-3 rounded-xl px-3 py-2 text-xs font-semibold" style={{ background: "var(--kb-tint)", color: "var(--kb-ink)" }}>
+        {SELF_COLLECT_COPY.paysAtPickup}
+      </p>
+      <div className="mt-3 grid grid-cols-1 gap-2">
+        {stage === "not_started" && (
+          <button
+            onClick={onStartCooking}
+            disabled={busy}
+            className="min-h-[44px] rounded-xl px-2 py-2.5 text-sm font-semibold text-white disabled:opacity-60"
+            style={{ background: "var(--kb-green-deep)" }}
+          >
+            <PendingLabel pending={isRunning(`${o.id}:cook`)} pendingText="Starting…">Start Cooking</PendingLabel>
+          </button>
+        )}
+        {stage === "preparing" && (
+          <button
+            onClick={onMarkReady}
+            disabled={busy}
+            className="min-h-[44px] rounded-xl px-2 py-2.5 text-sm font-semibold text-white disabled:opacity-60"
+            style={{ background: "var(--kb-green-deep)" }}
+          >
+            <PendingLabel pending={isRunning(`${o.id}:ready`)} pendingText="Saving…">Mark Ready</PendingLabel>
+          </button>
+        )}
+        {canMarkHandedOver(o) && (
+          <>
+            <div className={CELL} style={{ background: "#E5F7EF", color: "var(--kb-green-deep)" }} role="status">
+              ✓ Ready for pickup
+            </div>
+            <button
+              onClick={onHandedOver}
+              disabled={busy}
+              className="min-h-[44px] rounded-xl px-2 py-2.5 text-sm font-semibold text-white disabled:opacity-60"
+              style={{ background: "var(--kb-purple)" }}
+            >
+              <PendingLabel pending={isRunning(`${o.id}:collected`)} pendingText="Saving…">{SELF_COLLECT_COPY.handedOver}</PendingLabel>
+            </button>
+          </>
+        )}
+      </div>
+
+      {canCancelNoShow(o) &&
+        (confirmingNoShow ? (
+          <div className="mt-3 rounded-xl p-3" style={{ background: "#FEF0F0" }} role="alertdialog" aria-label={SELF_COLLECT_COPY.cancelNoShow}>
+            <p className="text-xs font-semibold" style={{ color: "#B42318" }}>{SELF_COLLECT_COPY.confirmNoShow}</p>
+            <div className="mt-2 flex gap-2">
+              <button
+                onClick={onCancelNoShow}
+                disabled={busy}
+                className="flex-1 rounded-xl py-2.5 text-sm font-semibold text-white disabled:opacity-60"
+                style={{ background: "var(--kb-danger)" }}
+              >
+                <PendingLabel pending={isRunning(`${o.id}:no-show`)} pendingText="Cancelling…">{SELF_COLLECT_COPY.confirmYes}</PendingLabel>
+              </button>
+              <button
+                onClick={() => setConfirmingNoShow(false)}
+                disabled={busy}
+                className="flex-1 rounded-xl bg-white py-2.5 text-sm font-semibold disabled:opacity-60"
+                style={{ color: "var(--kb-ink)" }}
+              >
+                {SELF_COLLECT_COPY.keep}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <button
+            onClick={() => setConfirmingNoShow(true)}
+            disabled={busy}
+            className="mt-3 w-full rounded-xl py-2 text-xs font-semibold disabled:opacity-60"
+            style={{ background: "#FEF0F0", color: "#B42318" }}
+          >
+            {SELF_COLLECT_COPY.cancelNoShow}
+          </button>
+        ))}
     </div>
   );
 }

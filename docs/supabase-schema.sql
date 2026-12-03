@@ -1759,3 +1759,92 @@ grant select (accepting_orders) on public.kitchens to anon, authenticated;
 grant insert (accepting_orders), update (accepting_orders) on public.kitchens to authenticated;
 grant select (sold_out) on public.menu_items to anon, authenticated;
 grant insert (sold_out), update (sold_out) on public.menu_items to authenticated;
+
+-- ----------------------------------------------------------------------------
+-- 38. SELF COLLECT (PICKUP) ORDERS — see docs/supabase-self-collect.sql, then
+-- docs/supabase-self-collect-fix-1.sql (rollback test:
+-- docs/supabase-self-collect-live-test.sql). Run those files, not this
+-- section: they replace five live functions in one transaction each, after
+-- checking each function is exactly the version they were written from.
+-- The final live state, after both files:
+--
+--   orders.fulfilment   'delivery' (default) | 'pickup'. Set only by
+--     place_order ({"fulfilment":"pickup"} in p_delivery: no address, no
+--     coordinates, delivery_type 'normal', delivery fee 0). Browsers can never
+--     change it (orders_client_guard copies it back).
+--   orders.collected_at the cook's "Handed over and paid" on a pickup order.
+--   orders.cancel_reason null | 'not_paid_in_time' (the payment timer job,
+--     Customer repo docs/supabase-order-timers.sql) | 'pickup_not_collected'
+--     (the cook's no-show cancel).
+--
+--   private.orders_payment_timer: only delivery orders get the 5-minute
+--     payment_due_at when accepted, so kb-cancel-unpaid-orders never cancels a
+--     pickup order. It keeps cancel_reason as it was for browser writes,
+--     except 'pickup_not_collected' on a genuine cook cancel of an accepted
+--     pickup order (fix-1).
+--   private.orders_client_guard: a change it doesn't allow is quietly put
+--     back (no error), so the app reads the row back after each write. What
+--     the cook may do:
+--       - accept / reject a placed order (as before);
+--       - move preparation_status forward (ready stamps ready_at);
+--       - mark payment_status 'paid' on an accepted unpaid order (stamps
+--         paid_at);
+--       - set collected_at (stamped now()) on an accepted PICKUP order whose
+--         preparation_status is ALREADY 'ready' (so Mark Ready first, then
+--         collected in a separate update; collected + paid may go together);
+--       - cancel an ACCEPTED, UNPAID, PICKUP order: order_status 'cancelled',
+--         decided_at now(), cancel_reason 'pickup_not_collected'.
+--   public.notify_customer_on_order_change: pickup wording ("Collect it from
+--     the shop and pay when you pick it up", "Ready for pickup") and the
+--     cancel_reason wording.
+--   public.notify_on_order_change (the cook's notices): "· Self collect" on a
+--     new pickup order; a cancel says "the customer didn't pay in time" /
+--     "the customer didn't collect it" from cancel_reason, else "was
+--     cancelled by the customer". (This replaces the version in
+--     docs/supabase-notifications.sql: don't re-run that file's function.)
+--   public.get_pickup_address(order_id): the kitchen's street address, below.
+--
+-- Not changed: hide_cook_order / hide_all_cook_past_orders
+-- (docs/supabase-hide-past-orders.sql) still only accept cancelled, rejected
+-- or delivered-and-paid orders, so a collected pickup order can't be removed
+-- from the cook's list yet; the Partner app says so.
+-- ----------------------------------------------------------------------------
+alter table public.orders add column if not exists fulfilment text not null default 'delivery';
+alter table public.orders add column if not exists collected_at timestamptz;
+alter table public.orders add column if not exists cancel_reason text;
+
+do $$
+begin
+  if not exists (select 1 from pg_constraint where conname = 'orders_fulfilment_check' and conrelid = 'public.orders'::regclass) then
+    alter table public.orders add constraint orders_fulfilment_check check (fulfilment in ('delivery', 'pickup'));
+  end if;
+end
+$$;
+
+alter table public.orders drop constraint if exists orders_cancel_reason_check;
+alter table public.orders add constraint orders_cancel_reason_check
+  check (cancel_reason is null or cancel_reason in ('not_paid_in_time', 'pickup_not_collected'));
+
+grant select (fulfilment, collected_at) on public.orders to authenticated;
+grant update (collected_at) on public.orders to authenticated;
+
+-- The kitchen's street address, only to that order's own customer and only
+-- for an accepted pickup order (the cook and riders never call it).
+create or replace function public.get_pickup_address(p_order_id uuid)
+returns table (business_address text, postal_code text)
+language sql
+stable
+security definer
+set search_path = ''
+as $function$
+  select ka.business_address, ka.postal_code
+  from public.orders o
+  join public.kitchen_addresses ka on ka.kitchen_id = o.kitchen_id
+  where o.id = p_order_id
+    and o.customer_id = auth.uid()
+    and o.fulfilment = 'pickup'
+    and o.order_status = 'accepted';
+$function$;
+
+revoke all on function public.get_pickup_address(uuid) from public, anon;
+grant execute on function public.get_pickup_address(uuid) to authenticated;
