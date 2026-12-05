@@ -14,6 +14,7 @@ import { FormField as Field } from "./FormField";
 import { useBackHandler, useCancelHandler } from "./AppChrome";
 import type { Kitchen, KitchenPrivate, MenuItem, MerchantCategory, CuisineType, PaynowType } from "@/lib/types-kitchen";
 import { saveKitchenRow } from "@/lib/kitchen-private";
+import { PHOTO_PREFIX, SHOP_ICON_COPY, kitchenPhotoPath, saveShopIcon, shopIconPreview, toShopIcon } from "@/lib/shop-icon";
 import { kitchenPaynowCheck } from "@/lib/paynow-details";
 import { PAYNOW_TO_GO_LIVE } from "@/lib/claim-copy";
 import { KITCHEN_UEN_COPY, runUenStep, type KitchenUenState } from "@/lib/kitchen-uen";
@@ -125,6 +126,7 @@ export function KitchenSetupForm({
   region = null,
   uenState: initialUenState = { kind: "not-needed" },
   acceptingOrders = null,
+  shopIcon = null,
   onCancel,
 }: {
   userId: string;
@@ -158,6 +160,11 @@ export function KitchenSetupForm({
    * known (column not there yet, or unreadable): the pause switch is hidden.
    */
   acceptingOrders?: boolean | null;
+  /**
+   * kitchens.logo_image as saved (src/lib/shop-icon.ts). null = not known
+   * (column not there yet, or unreadable): the shop icon box is hidden.
+   */
+  shopIcon?: { logo: string | null } | null;
   /** Where Cancel goes. Defaults to Home; first-time setup (which *is* Home) passes its own. */
   onCancel?: () => void;
 }) {
@@ -180,6 +187,14 @@ export function KitchenSetupForm({
   const [description, setDescription] = useState(existingKitchen?.description ?? defaults.description ?? "");
   const [heroImage, setHeroImage] = useState(existingKitchen?.hero_image ?? "");
   const [heroUploading, setHeroUploading] = useState(false);
+  // The shop icon is separate from the banner: its own value, upload and
+  // save (saveShopIcon, after the main save), so neither changes the other.
+  const [iconAvailable, setIconAvailable] = useState(shopIcon !== null);
+  const [iconImage, setIconImage] = useState(shopIcon?.logo ?? "");
+  const [iconUploading, setIconUploading] = useState(false);
+  const [iconNote, setIconNote] = useState<string | null>(null);
+  // What logo_image holds in the database now; only a change is saved.
+  const savedIcon = useRef<string | null>(toShopIcon(shopIcon?.logo));
   const [paynowType, setPaynowType] = useState<PaynowType>(existingPrivate?.paynow_type ?? defaults.paynow_type ?? "mobile");
   const [paynowValue, setPaynowValue] = useState(existingPrivate?.paynow_value ?? defaults.paynow_value ?? "");
   const [paynowEdited, setPaynowEdited] = useState(false);
@@ -250,8 +265,7 @@ export function KitchenSetupForm({
   // this cook's own folder (required by the bucket's RLS policies — see
   // docs/supabase-schema.sql) and returns its public URL.
   async function uploadPhoto(file: File, prefix: string): Promise<string> {
-    const ext = file.name.split(".").pop()?.toLowerCase() || "jpg";
-    const path = `${userId}/${prefix}-${crypto.randomUUID()}.${ext}`;
+    const path = kitchenPhotoPath(userId, prefix, file.name, crypto.randomUUID());
     const { error: uploadError } = await supabase.storage
       .from("kitchen-photos")
       .upload(path, file, { contentType: file.type || undefined });
@@ -266,12 +280,36 @@ export function KitchenSetupForm({
     setError(null);
     setHeroUploading(true);
     try {
-      setHeroImage(await uploadPhoto(file, "hero"));
+      setHeroImage(await uploadPhoto(file, PHOTO_PREFIX.banner));
     } catch (err) {
       setError(describeSupabaseError(err));
     } finally {
       setHeroUploading(false);
     }
+  }
+
+  // Same upload as the banner, named logo-<uuid>.<ext>; only the icon changes.
+  async function handleIconFileChange(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setError(null);
+    setIconNote(null);
+    setIconUploading(true);
+    try {
+      setIconImage(await uploadPhoto(file, PHOTO_PREFIX.icon));
+    } catch (err) {
+      setError(describeSupabaseError(err));
+    } finally {
+      setIconUploading(false);
+    }
+  }
+
+  // Cleared here, saved as null with the form; the banner then shows instead.
+  function removeIcon() {
+    setTouched(true);
+    setIconImage("");
+    setIconNote(SHOP_ICON_COPY.removed);
   }
 
   async function handleItemPhotoChange(key: string, e: React.ChangeEvent<HTMLInputElement>) {
@@ -281,7 +319,7 @@ export function KitchenSetupForm({
     setError(null);
     updateItem(key, { photoUploading: true });
     try {
-      const url = await uploadPhoto(file, "dish");
+      const url = await uploadPhoto(file, PHOTO_PREFIX.dish);
       updateItem(key, { photo_url: url, photoUploading: false });
     } catch (err) {
       setError(describeSupabaseError(err));
@@ -604,6 +642,19 @@ export function KitchenSetupForm({
       return;
     }
 
+    // The shop icon on its own write, read back to be sure it stuck. The
+    // kitchen is saved by now; if the icon isn't, the cook stays here to see why.
+    const icon = toShopIcon(iconImage);
+    if (iconAvailable && icon !== savedIcon.current) {
+      const iconResult = await saveShopIcon(supabase, userId, icon);
+      if (!iconResult.ok) {
+        if (iconResult.missingColumn) setIconAvailable(false);
+        setError(iconResult.message);
+        return;
+      }
+      savedIcon.current = icon;
+    }
+
     // Saved, but the location couldn't be confirmed: stay here so the owner sees why.
     const stayNotice = savedNotice({
       uenNote: null,
@@ -889,7 +940,7 @@ export function KitchenSetupForm({
                 className="kb-input"
               />
             </Field>
-            <Field label="Kitchen photo (optional)">
+            <Field label="Banner picture (optional)">
               <div className="flex items-center gap-3">
                 {heroImage && (
                   // eslint-disable-next-line @next/next/no-img-element -- user-uploaded Supabase Storage URL, not a static asset
@@ -910,6 +961,16 @@ export function KitchenSetupForm({
                 </p>
               )}
             </Field>
+            {iconAvailable && (
+              <ShopIconField
+                icon={iconImage}
+                banner={heroImage}
+                uploading={iconUploading}
+                note={iconNote}
+                onFileChange={handleIconFileChange}
+                onRemove={removeIcon}
+              />
+            )}
             <div id="paynow" className="scroll-mt-6" aria-hidden="true" />
             <Field label="PayNow method (customers pay you directly)">
               <select
@@ -1080,7 +1141,7 @@ export function KitchenSetupForm({
 
           <button
             type="submit"
-            disabled={loading || !acknowledged || heroUploading || items.some((it) => it.photoUploading)}
+            disabled={loading || !acknowledged || heroUploading || iconUploading || items.some((it) => it.photoUploading)}
             className="kb-btn-primary w-full py-3.5 text-[15px]"
           >
             <PendingLabel pending={isRunning("save")} pendingText={isEdit ? "Saving changes…" : "Going live…"}>
@@ -1266,6 +1327,76 @@ function KitchenUenField({
       </p>
       {state.kind === "locked" && (
         <p className="mt-1 text-xs" style={{ color: "var(--kb-ink-soft)" }}>{KITCHEN_UEN_COPY.lockedNote}</p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The shop icon box: a square preview (the banner when there's no icon),
+ * upload/change with the same file picker rules as the banner, and Remove.
+ */
+function ShopIconField({
+  icon,
+  banner,
+  uploading,
+  note,
+  onFileChange,
+  onRemove,
+}: {
+  icon: string;
+  banner: string;
+  uploading: boolean;
+  note: string | null;
+  onFileChange: (e: React.ChangeEvent<HTMLInputElement>) => void;
+  onRemove: () => void;
+}) {
+  const preview = shopIconPreview(icon, banner);
+  const hasIcon = !!toShopIcon(icon);
+  return (
+    <div data-testid="shop-icon">
+      <p className="text-xs font-semibold" style={{ color: "var(--kb-ink-soft)" }}>{SHOP_ICON_COPY.label}</p>
+      <div className="mt-1.5 flex items-center gap-3">
+        <div
+          className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl border"
+          style={{ borderColor: "var(--kb-line)", background: "var(--kb-field)", opacity: preview.isFallback ? 0.6 : 1 }}
+        >
+          {preview.src ? (
+            // eslint-disable-next-line @next/next/no-img-element -- user-uploaded Supabase Storage URL, not a static asset
+            <img src={preview.src} alt={preview.isFallback ? "Banner picture, used as your icon" : "Shop icon"} className="h-full w-full object-cover" />
+          ) : (
+            <span aria-hidden="true" className="text-xl">🏪</span>
+          )}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <label className={`kb-btn-secondary cursor-pointer px-4 py-2 text-sm ${uploading ? "pointer-events-none opacity-60" : ""}`}>
+            {hasIcon ? SHOP_ICON_COPY.change : SHOP_ICON_COPY.upload}
+            <input type="file" accept="image/*" onChange={onFileChange} disabled={uploading} className="sr-only" />
+          </label>
+          {hasIcon && (
+            <button
+              type="button"
+              onClick={onRemove}
+              disabled={uploading}
+              className="rounded-xl px-3 py-2 text-sm font-semibold"
+              style={{ color: "var(--kb-danger)", background: "rgba(239,68,68,0.06)" }}
+            >
+              {SHOP_ICON_COPY.remove}
+            </button>
+          )}
+        </div>
+      </div>
+      {uploading && (
+        <p className="mt-1 flex items-center gap-1.5 text-xs" style={{ color: "var(--kb-ink-soft)" }}>
+          <Spinner size={12} />
+          Uploading…
+        </p>
+      )}
+      <p className="mt-1 text-xs" style={{ color: "var(--kb-ink-soft)" }}>{SHOP_ICON_COPY.help}</p>
+      {!hasIcon && (
+        <p role="status" className="mt-1 text-xs font-semibold" style={{ color: "var(--kb-ink-soft)" }}>
+          {note ?? SHOP_ICON_COPY.usingBanner}
+        </p>
       )}
     </div>
   );

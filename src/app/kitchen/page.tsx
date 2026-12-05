@@ -14,6 +14,7 @@ import { retryOnce, withTimeout } from "@/lib/load-timeout";
 import { KITCHEN_LOAD_ERROR_COPY, LOAD_ERROR_COPY } from "@/lib/onboarding-copy";
 import { kitchenUenState, loadApprovedBusinessType } from "@/lib/kitchen-uen";
 import { loadAcceptingOrders } from "@/lib/shop-availability";
+import { loadShopIcon } from "@/lib/shop-icon";
 
 interface KitchenPageData {
   profile: Profile | null;
@@ -99,14 +100,16 @@ export default async function KitchenPage() {
   // A time limit and one automatic retry, then "Try again" — never a
   // skeleton that doesn't stop. The region line is separate and optional.
   // accepting_orders is a read of its own too: if it fails (or the column
-  // isn't there yet) only the pause switch goes.
-  const [page, region, acceptingOrders] = await Promise.all([
+  // isn't there yet) only the pause switch goes. The shop icon (logo_image)
+  // likewise: if it can't be read, only the icon box goes.
+  const [page, region, acceptingOrders, shopIcon] = await Promise.all([
     retryOnce(() => withTimeout((signal) => readKitchenPage(supabase, user.id, signal)), (r) => r.failed).catch((e) => {
       console.error("Kitchen page: load timed out", e);
       return null;
     }),
     withTimeout(() => loadKitchenRegion(supabase, user.id)).catch(() => null),
     withTimeout(() => loadAcceptingOrders(supabase, user.id)).catch(() => null),
+    withTimeout(() => loadShopIcon(supabase, user.id)).catch(() => null),
   ]);
 
   // Blocked cooks get the blocked screen on "/" instead of their kitchen;
@@ -139,6 +142,7 @@ export default async function KitchenPage() {
       existingAddons={addons}
       region={region}
       acceptingOrders={acceptingOrders}
+      shopIcon={shopIcon}
       uenState={kitchen ? kitchenUenState({ approvedApp, kitchenUen: kitchen.business_uen, isLive: kitchen.is_live }) : { kind: "not-needed" }}
     />
   );
