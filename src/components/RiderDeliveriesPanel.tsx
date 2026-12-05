@@ -15,6 +15,7 @@ import { ORDER_CHAT_PHOTO_TYPES, uploadOrderChatPhoto, validateOrderChatPhoto } 
 import { formatKitchenAddress, kitchenMapsUrl, publicKitchenArea, type KitchenLocation } from "@/lib/kitchen-profile";
 import { acceptDelivery, completeDelivery, markCollected } from "@/lib/rider-delivery-actions";
 import { isCollected } from "@/lib/rider-delivery";
+import { HANDOVER_COPY, riderHandoverState } from "@/lib/delivery-handover";
 import { loadDeliveryOrderDetails, type OrderDeliveryDetails } from "@/lib/order-delivery";
 import { OrderDeliveryInfo } from "@/components/OrderDeliveryInfo";
 import { PastOrdersSection } from "@/components/PastOrdersSection";
@@ -32,6 +33,7 @@ interface RawRow {
   accepted_at: string | null;
   completed_at: string | null;
   picked_up_at?: string | null; // missing until docs/supabase-delivery-pickup.sql runs
+  handed_over_at?: string | null; // missing until the handover SQL is installed (stays undefined: old flow)
   kitchens: { business_name: string; postal_sector: string | null } | null;
 }
 
@@ -51,6 +53,7 @@ function toRow(r: RawRow, delivery: OrderDeliveryDetails | null, location?: Kitc
     accepted_at: r.accepted_at,
     completed_at: r.completed_at,
     picked_up_at: r.picked_up_at,
+    handed_over_at: r.handed_over_at,
     kitchen_business_name: r.kitchens?.business_name ?? "Unknown kitchen",
     kitchen_address: (location && formatKitchenAddress(location)) || publicKitchenArea(r.kitchens?.postal_sector),
     kitchen_maps_url: location ? kitchenMapsUrl(location) : null,
@@ -321,12 +324,26 @@ export function RiderDeliveriesPanel({ riderId }: { riderId: string }) {
             Collect from the cook and coordinate the customer handoff with them. Agree the delivery fee directly with the cook.
           </p>
           <RiderTrackingShare riderId={riderId} deliveryRequestId={myDelivery.id} />
-          {myDelivery.picked_up_at && (
-            <p className="mt-3 rounded-xl px-3 py-2 text-xs font-semibold" style={{ background: "#E5F7EF", color: "var(--kb-green-deep)" }}>
-              ✓ Food collected at {collectedTime(myDelivery.picked_up_at)}
+          {/* legacy = handover not installed yet: the old "I've collected the food" flow, exactly. */}
+          {riderHandoverState(myDelivery) === "handed-over" ? (
+            <p className="mt-3 rounded-xl px-3 py-2 text-xs font-semibold" style={{ background: "#E5F7EF", color: "var(--kb-green-deep)" }} data-testid="rider-handed-over">
+              ✓ {HANDOVER_COPY.riderHandedOver}
+              {(myDelivery.handed_over_at || myDelivery.picked_up_at) && ` at ${collectedTime((myDelivery.handed_over_at || myDelivery.picked_up_at)!)}`}
             </p>
+          ) : (
+            myDelivery.picked_up_at && (
+              <p className="mt-3 rounded-xl px-3 py-2 text-xs font-semibold" style={{ background: "#E5F7EF", color: "var(--kb-green-deep)" }}>
+                ✓ Food collected at {collectedTime(myDelivery.picked_up_at)}
+              </p>
+            )
           )}
-          {!isCollected(myDelivery) ? (
+          {riderHandoverState(myDelivery) === "waiting" ? (
+            // Only the shop can move this on (its "Handed to rider" tap); nothing for the rider to press yet.
+            <div className="mt-3 rounded-2xl p-4 text-center" style={{ background: "var(--kb-cream)" }} role="status" data-testid="rider-waiting-handover">
+              <p className="text-2xl" aria-hidden="true">🛍️</p>
+              <p className="mt-1 text-sm font-semibold">{HANDOVER_COPY.riderWaiting}</p>
+            </div>
+          ) : riderHandoverState(myDelivery) === "legacy" && !isCollected(myDelivery) ? (
             collectConfirmOpen ? (
               <div className="mt-3 rounded-2xl p-3" style={{ background: "var(--kb-cream)" }}>
                 <p className="text-sm font-semibold">Have you got the food from {myDelivery.kitchen_business_name}?</p>

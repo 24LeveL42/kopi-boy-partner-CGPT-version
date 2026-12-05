@@ -15,6 +15,7 @@ import { orderDeliveryFee, orderDiscount, orderTotal } from "@/lib/order-amounts
 import { orderLine } from "@/lib/order-lines";
 import { riderMapProps } from "@/lib/rider-line";
 import { SELF_COLLECT_COPY, canCancelNoShow, canMarkHandedOver, isPickup } from "@/lib/self-collect";
+import { HANDOVER_COPY, canShowHandover, formatSgTime, handedOverAt } from "@/lib/delivery-handover";
 
 export interface OrderWithDelivery extends OrderWithItems {
   delivery_requests: DeliveryRequest[];
@@ -142,6 +143,10 @@ export interface CookOrderCardProps {
   onHandedOver: () => void;
   /** Self collect no-show, after the confirm step. */
   onCancelNoShow: () => void;
+  /** Delivery: the shop confirms it handed the food to the rider, after the confirm step. */
+  onHandOver: (requestId: string) => void;
+  /** Why the last "Handed to rider" didn't save, for this order. */
+  handoverError?: string | null;
   chatOpen: boolean;
   onToggleChat: () => void;
   trackingOpen: boolean;
@@ -294,6 +299,10 @@ export function CookOrderCard(props: CookOrderCardProps) {
         </>
       )}
 
+      {!pickup && rider.request && (canShowHandover(o, rider.request) || handedOverAt(rider.request)) && (
+        <HandoverSection {...props} request={rider.request} />
+      )}
+
       {rider.request && (rider.stage === "accepted" || rider.stage === "picked_up") && (
         <RiderPanel {...props} request={rider.request} />
       )}
@@ -385,6 +394,76 @@ function SelfCollectActions({ order: o, busy, isRunning, onStartCooking, onMarkR
             {SELF_COLLECT_COPY.cancelNoShow}
           </button>
         ))}
+    </div>
+  );
+}
+
+/**
+ * Delivery: the shop's "Handed to rider", shown as soon as a rider accepts,
+ * with one confirm step. Once saved: "Handed to rider at 6:12 pm".
+ */
+function HandoverSection({ order: o, request, riderDetails, busy, isRunning, onHandOver, handoverError }: CookOrderCardProps & { request: DeliveryRequest }) {
+  const [confirming, setConfirming] = useState(false);
+  const riderName = riderDetails[request.id]?.full_name?.trim() || null;
+  const doneAt = handedOverAt(request);
+
+  if (doneAt) {
+    return (
+      <div className={`mt-3 ${CELL}`} style={{ background: "#E5F7EF", color: "var(--kb-green-deep)" }} role="status" data-testid="handover-done">
+        ✓ {HANDOVER_COPY.done(formatSgTime(doneAt))}
+      </div>
+    );
+  }
+  if (!canShowHandover(o, request)) return null;
+
+  return (
+    <div className="mt-3 rounded-2xl p-3" style={{ background: "var(--kb-tint)" }} data-testid="handover">
+      {confirming ? (
+        <div role="alertdialog" aria-label={HANDOVER_COPY.button}>
+          <p className="text-sm font-semibold">{HANDOVER_COPY.confirm(riderName)}</p>
+          <div className="mt-2 flex gap-2">
+            <button
+              onClick={() => {
+                setConfirming(false);
+                onHandOver(request.id);
+              }}
+              disabled={busy}
+              className="min-h-[44px] flex-1 rounded-xl py-2.5 text-sm font-semibold text-white disabled:opacity-60"
+              style={{ background: "var(--kb-green-deep)" }}
+            >
+              {HANDOVER_COPY.confirmYes}
+            </button>
+            <button
+              onClick={() => setConfirming(false)}
+              disabled={busy}
+              className="min-h-[44px] flex-1 rounded-xl bg-white py-2.5 text-sm font-semibold disabled:opacity-60"
+              style={{ color: "var(--kb-ink)" }}
+            >
+              {HANDOVER_COPY.confirmNo}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <button
+          onClick={() => setConfirming(true)}
+          disabled={busy}
+          className="min-h-[48px] w-full rounded-xl py-3 text-base font-bold text-white disabled:opacity-60"
+          style={{ background: "var(--kb-green-deep)" }}
+        >
+          <PendingLabel pending={isRunning(`${o.id}:handover`)} pendingText="Saving…">{HANDOVER_COPY.button}</PendingLabel>
+        </button>
+      )}
+      {riderName && (
+        <p className="mt-2 text-xs font-semibold" style={{ color: "var(--kb-ink)" }}>
+          Rider: {riderName}
+        </p>
+      )}
+      <p className="mt-1 text-xs" style={{ color: "var(--kb-ink-soft)" }}>{HANDOVER_COPY.hint}</p>
+      {handoverError && (
+        <p role="alert" className="mt-2 rounded-lg px-2 py-1.5 text-xs font-semibold" style={{ background: "#FEF0F0", color: "#B42318" }}>
+          {handoverError}
+        </p>
+      )}
     </div>
   );
 }

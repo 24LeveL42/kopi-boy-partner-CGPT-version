@@ -23,6 +23,11 @@ export interface DeliveryRequest {
    * 'accepted'). Undefined if docs/supabase-delivery-pickup.sql hasn't run.
    */
   picked_up_at?: string | null;
+  /**
+   * Set when the shop taps "Handed to rider" (mark_delivery_handed_over, which
+   * also sets picked_up_at). Undefined until that SQL is installed.
+   */
+  handed_over_at?: string | null;
 }
 
 // Joined shape used by the rider dashboard — pulls in the kitchen name/

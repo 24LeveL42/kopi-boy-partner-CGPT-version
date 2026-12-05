@@ -15,6 +15,7 @@ import { CookOrderCard, OrderAmounts, OrderLines, proofState, shortId, type Orde
 import { cookCardStage, riderView } from "@/lib/cook-order-card";
 import { cancelNoShow as cancelNoShowWrite, cancelReasonText, markHandedOver as markHandedOverWrite } from "@/lib/self-collect";
 import { requestRider as requestRiderAction } from "@/lib/cook-order-actions";
+import { markDeliveryHandedOver } from "@/lib/delivery-handover";
 import { cookOrderFinishedAt, cookOrderOutcome, formatFinishedAt, isCookOrderFinished, isMissingHiddenColumn, newestFirst } from "@/lib/past-orders";
 import { hideAllCookOrders, hideCookOrder } from "@/lib/past-orders-actions";
 import { PastOrdersSection } from "./PastOrdersSection";
@@ -269,6 +270,26 @@ export function CookOrdersPanel({ kitchenId }: { kitchenId: string }) {
     });
   }
 
+  // The shop confirms it handed the food to the rider. Counts only once the
+  // row reads back with handed_over_at set (src/lib/delivery-handover.ts);
+  // otherwise the message shows on that order's card and nothing moves.
+  const [handoverErrors, setHandoverErrors] = useState<Record<string, string>>({});
+  function handOver(orderId: string, requestId: string) {
+    run(`${orderId}:handover`, async () => {
+      setHandoverErrors((prev) => {
+        const next = { ...prev };
+        delete next[orderId];
+        return next;
+      });
+      const result = await markDeliveryHandedOver(supabase, kitchenId, requestId);
+      if (!result.ok) {
+        setHandoverErrors((prev) => ({ ...prev, [orderId]: result.message }));
+        return;
+      }
+      await load(true);
+    });
+  }
+
   function refresh() {
     run("refresh", () => load(true));
   }
@@ -364,6 +385,8 @@ export function CookOrdersPanel({ kitchenId }: { kitchenId: string }) {
                   onRequestRider={() => requestRider(o.id)}
                   onHandedOver={() => markHandedOver(o.id)}
                   onCancelNoShow={() => cancelNoShow(o.id)}
+                  onHandOver={(requestId) => handOver(o.id, requestId)}
+                  handoverError={handoverErrors[o.id] ?? null}
                   chatOpen={riderRequestId !== null && openChatId === riderRequestId}
                   onToggleChat={() => setOpenChatId(openChatId === riderRequestId ? null : riderRequestId)}
                   trackingOpen={riderRequestId !== null && trackingId === riderRequestId}
