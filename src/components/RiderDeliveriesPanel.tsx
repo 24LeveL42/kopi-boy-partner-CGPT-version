@@ -16,8 +16,10 @@ import { formatKitchenAddress, kitchenMapsUrl, publicKitchenArea, type KitchenLo
 import { acceptDelivery, completeDelivery, markCollected } from "@/lib/rider-delivery-actions";
 import { isCollected } from "@/lib/rider-delivery";
 import { HANDOVER_COPY, riderHandoverState } from "@/lib/delivery-handover";
-import { loadDeliveryOrderDetails, type OrderDeliveryDetails } from "@/lib/order-delivery";
+import { detailsFor, detailsOrNull, loadDeliveryOrderDetails, type DeliveryDetailsResult, type OrderDeliveryDetails } from "@/lib/order-delivery";
 import { OrderDeliveryInfo } from "@/components/OrderDeliveryInfo";
+import { riderDropOff } from "@/lib/rider-dropoff";
+import { RiderDropOff } from "@/components/RiderDropOff";
 import { PastOrdersSection } from "@/components/PastOrdersSection";
 import { formatFinishedAt, isMissingHiddenColumn, newestFirst, riderJobFinishedAt, riderJobOutcome } from "@/lib/past-orders";
 import { hideAllRiderJobs, hideRiderJob } from "@/lib/past-orders-actions";
@@ -65,6 +67,8 @@ export function RiderDeliveriesPanel({ riderId }: { riderId: string }) {
   const supabase = createClient();
   const [openRequests, setOpenRequests] = useState<DeliveryRequestWithKitchen[]>([]);
   const [myDelivery, setMyDelivery] = useState<DeliveryRequestWithKitchen | null>(null);
+  // get_delivery_order_details for myDelivery: ok, no row, or the call failed (shown with Retry).
+  const [myDetails, setMyDetails] = useState<DeliveryDetailsResult>({ status: "none" });
   const [completedToday, setCompletedToday] = useState(0);
   const [pastJobs, setPastJobs] = useState<DeliveryRequestWithKitchen[]>([]);
   const [loading, setLoading] = useState(true);
@@ -134,7 +138,9 @@ export function RiderDeliveriesPanel({ riderId }: { riderId: string }) {
         supabase.rpc("get_delivery_kitchen_location", { p_delivery_request_id: mine.id }).maybeSingle<KitchenLocation>(),
         loadDeliveryOrderDetails(supabase, [mine.id]),
       ]);
-      setMyDelivery(toRow(mine, details?.[mine.id] ?? null, location));
+      const result = detailsFor(details, mine.id);
+      setMyDetails(result);
+      setMyDelivery(toRow(mine, result.status === "ok" ? result.details : null, location));
       setOpenRequests([]);
       setLoading(false);
       return;
@@ -155,7 +161,7 @@ export function RiderDeliveriesPanel({ riderId }: { riderId: string }) {
     // the address, unit and notes arrive once the rider accepts.
     const rows = open ?? [];
     const details = await loadDeliveryOrderDetails(supabase, rows.map((r) => r.id));
-    setOpenRequests(rows.map((r) => toRow(r, details?.[r.id] ?? null)));
+    setOpenRequests(rows.map((r) => toRow(r, detailsOrNull(details, r.id))));
     setLoading(false);
   }, [supabase, riderId]);
 
@@ -208,6 +214,15 @@ export function RiderDeliveriesPanel({ riderId }: { riderId: string }) {
       }
       setCollectConfirmOpen(false);
       await load(true);
+    });
+  }
+
+  // "Retry" on the failed "Deliver to" box: reloads just that job's details.
+  function retryDetails(requestId: string) {
+    run(`${requestId}:details`, async () => {
+      const result = detailsFor(await loadDeliveryOrderDetails(supabase, [requestId]), requestId);
+      setMyDetails(result);
+      setMyDelivery((d) => (d && d.id === requestId ? { ...d, delivery: result.status === "ok" ? result.details : null } : d));
     });
   }
 
@@ -319,7 +334,12 @@ export function RiderDeliveriesPanel({ riderId }: { riderId: string }) {
             </a>
           )}
           <p className="mt-1 text-xs" style={{ color: "var(--kb-ink-soft)" }}>Order #{shortId(myDelivery.order_id)}</p>
-          {myDelivery.delivery && <OrderDeliveryInfo details={myDelivery.delivery} />}
+          <RiderDropOff
+            dropOff={riderDropOff(myDetails, riderHandoverState(myDelivery) === "handed-over" || (riderHandoverState(myDelivery) === "legacy" && isCollected(myDelivery)))}
+            onRetry={() => retryDetails(myDelivery.id)}
+            retrying={isRunning(`${myDelivery.id}:details`)}
+            disabled={busy}
+          />
           <p className="mt-2 rounded-xl px-3 py-2 text-xs" style={{ color: "var(--kb-ink-soft)", background: "#F7F6FA" }}>
             Collect from the cook and coordinate the customer handoff with them. Agree the delivery fee directly with the cook.
           </p>

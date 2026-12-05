@@ -96,5 +96,17 @@ export function kitchenMapsUrl(loc: KitchenLocation): string | null {
   return query ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}` : null;
 }
 
+/**
+ * Google Maps search for the rider's drop-off: "address line, Singapore 310123",
+ * or "Singapore 310123" with no address line. Never the unit or notes. Null
+ * when there's neither (locked or very old orders). Built on the device only.
+ */
+export function dropOffMapsUrl(details: { delivery_address_line?: string | null; customer_postal_code?: string | null }): string | null {
+  const line = details.delivery_address_line?.trim();
+  const postal = details.customer_postal_code?.trim();
+  const query = [line, postal && `Singapore ${postal}`].filter(Boolean).join(", ");
+  return query ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}` : null;
+}
+
 export const KITCHEN_TERMS =
   "I acknowledge that Kopi Boy only connects customers with cooks. I am responsible for food safety, hygiene, pricing, and fulfilling orders I accept. Kopi Boy does not process payments or guarantee income.";

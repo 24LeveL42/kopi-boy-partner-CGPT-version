@@ -5,8 +5,21 @@ import {
   deliveryDestination,
   formatScheduledFor,
   isExpress,
+  detailsFor,
+  detailsOrNull,
   loadDeliveryOrderDetails,
 } from "./order-delivery.ts";
+
+/** Runs fn with console.error muted (the loader logs failures on purpose). */
+async function quietly<T>(fn: () => Promise<T>): Promise<T> {
+  const original = console.error;
+  console.error = () => {};
+  try {
+    return await fn();
+  } finally {
+    console.error = original;
+  }
+}
 
 describe("formatScheduledFor", () => {
   it("shows a scheduled order in Singapore time", () => {
@@ -104,24 +117,51 @@ describe("loadDeliveryOrderDetails", () => {
     const result = await loadDeliveryOrderDetails(client, ["req-1", "req-2"]);
     assert.deepEqual(calls, [{ fn: "get_delivery_order_details", args: { p_delivery_request_ids: ["req-1", "req-2"] } }]);
     assert.deepEqual(result, {
-      "req-1": { delivery_type: "express", scheduled_for: null, customer_postal_sector: "31" },
-      "req-2": { delivery_type: "normal", scheduled_for: "2026-10-19T10:30:00Z", delivery_notes: "Leave at door" },
+      status: "ok",
+      byId: {
+        "req-1": { delivery_type: "express", scheduled_for: null, customer_postal_sector: "31" },
+        "req-2": { delivery_type: "normal", scheduled_for: "2026-10-19T10:30:00Z", delivery_notes: "Leave at door" },
+      },
     });
   });
 
   it("skips the call when there are no requests", async () => {
     const { client, calls } = fakeClient({ data: [] });
-    assert.deepEqual(await loadDeliveryOrderDetails(client, []), {});
+    assert.deepEqual(await loadDeliveryOrderDetails(client, []), { status: "ok", byId: {} });
     assert.equal(calls.length, 0);
   });
 
-  it("returns null when the function is missing or errors, so cards hide the section", async () => {
+  it("reports an error (not an empty result) when the function is missing or errors", async () => {
     const { client } = fakeClient({ error: { message: "function public.get_delivery_order_details does not exist" } });
-    assert.equal(await loadDeliveryOrderDetails(client, ["req-1"]), null);
+    assert.deepEqual(await quietly(() => loadDeliveryOrderDetails(client, ["req-1"])), { status: "error" });
   });
 
-  it("returns null instead of throwing when the client throws", async () => {
+  it("reports an error instead of throwing when the client throws", async () => {
     const { client } = fakeClient({ throws: true });
-    assert.equal(await loadDeliveryOrderDetails(client, ["req-1"]), null);
+    assert.deepEqual(await quietly(() => loadDeliveryOrderDetails(client, ["req-1"])), { status: "error" });
+  });
+
+  it("reports an error when the call gives no rows array", async () => {
+    const { client } = fakeClient({ data: null });
+    assert.deepEqual(await quietly(() => loadDeliveryOrderDetails(client, ["req-1"])), { status: "error" });
+  });
+});
+
+describe("detailsFor / detailsOrNull (one request out of a load)", () => {
+  const load = { status: "ok" as const, byId: { "req-1": { customer_postal_sector: "31" } } };
+
+  it("ok: the request's row", () => {
+    assert.deepEqual(detailsFor(load, "req-1"), { status: "ok", details: { customer_postal_sector: "31" } });
+    assert.deepEqual(detailsOrNull(load, "req-1"), { customer_postal_sector: "31" });
+  });
+
+  it("none: the call worked but there's no row for it", () => {
+    assert.deepEqual(detailsFor(load, "req-2"), { status: "none" });
+    assert.equal(detailsOrNull(load, "req-2"), null);
+  });
+
+  it("error: the call failed, kept apart from none", () => {
+    assert.deepEqual(detailsFor({ status: "error" }, "req-1"), { status: "error" });
+    assert.equal(detailsOrNull({ status: "error" }, "req-1"), null);
   });
 });
