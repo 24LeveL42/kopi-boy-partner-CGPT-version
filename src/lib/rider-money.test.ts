@@ -294,7 +294,7 @@ describe("screen wiring", () => {
   });
   it("the drop-off keeps the existing locked-then-unlocked flow", () => {
     assert.match(rider, /<RiderDropOff/);
-    assert.match(rider, /\{r\.delivery && <OrderDeliveryInfo details=\{r\.delivery\} \/>\}/);
+    assert.match(rider, /<RiderJobDestination details=\{r\.delivery\} destination=\{destinationFor\(destinations, r\.id\)\} \/>/);
   });
   it("the shop's message is rendered as plain text, never as HTML", () => {
     assert.doesNotMatch(money, /dangerouslySetInnerHTML|href=/);

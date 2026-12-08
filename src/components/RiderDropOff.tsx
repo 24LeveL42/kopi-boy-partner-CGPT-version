@@ -1,15 +1,22 @@
 import { OrderDeliveryInfo } from "@/components/OrderDeliveryInfo";
 import { PendingLabel } from "@/components/Pending";
+import { RiderJobDestination } from "@/components/RiderJobDestination";
 import { DROP_OFF_COPY, type RiderDropOff as RiderDropOffState } from "@/lib/rider-dropoff";
+import type { JobDestination } from "@/lib/rider-destination";
 
-/** The rider's own accepted job: "Deliver to" locked, unlocked or failed (see rider-dropoff.ts). */
+/**
+ * The rider's own accepted job: "Deliver to" locked, unlocked or failed (see rider-dropoff.ts).
+ * While locked, `destination` (postal code and street) is shown when it loaded.
+ */
 export function RiderDropOff({
   dropOff,
+  destination,
   onRetry,
   retrying,
   disabled,
 }: {
   dropOff: RiderDropOffState;
+  destination?: JobDestination | null;
   onRetry: () => void;
   retrying: boolean;
   disabled: boolean;
@@ -34,10 +41,15 @@ export function RiderDropOff({
   if (dropOff.state === "locked") {
     return (
       <div data-testid="rider-dropoff-locked">
-        {dropOff.showArea && <OrderDeliveryInfo details={dropOff.area} />}
-        <p className="mt-2 rounded-xl px-3 py-2 text-xs" style={{ background: "var(--kb-cream)", color: "var(--kb-ink-soft)" }} role="status">
-          🔒 {DROP_OFF_COPY.locked}
-        </p>
+        <RiderJobDestination
+          details={destination || dropOff.showArea ? dropOff.area : null}
+          destination={destination ?? null}
+          fallbackNote={
+            <p className="mt-2 rounded-xl px-3 py-2 text-xs" style={{ background: "var(--kb-cream)", color: "var(--kb-ink-soft)" }} role="status">
+              🔒 {DROP_OFF_COPY.locked}
+            </p>
+          }
+        />
       </div>
     );
   }

@@ -18,6 +18,8 @@ const TIMEOUT_MS = 6_000;
 interface OneMapResult {
   POSTAL?: string;
   ADDRESS?: string;
+  /** The street on its own. OneMap gives the block separately (BLK_NO), which is never read. */
+  ROAD_NAME?: string;
   LATITUDE?: string;
   LONGITUDE?: string;
 }
@@ -64,10 +66,11 @@ async function search(url: string, token: string | null): Promise<SearchOutcome>
   }
 }
 
-export async function geocodePostalCode(postal: string): Promise<GeocodeResult> {
-  const code = postal.trim();
-  if (!/^\d{6}$/.test(code)) return { ok: false, reason: "invalid" };
-
+/**
+ * The OneMap results for one 6-digit postal code (with one token refresh on
+ * a rejected token), or null when OneMap couldn't be asked.
+ */
+async function searchPostalCode(code: string): Promise<OneMapResult[] | null> {
   const url = `${ONEMAP_SEARCH_URL}?searchVal=${code}&returnGeom=Y&getAddrDetails=Y&pageNum=1`;
 
   const token = await getOneMapToken();
@@ -77,9 +80,17 @@ export async function geocodePostalCode(postal: string): Promise<GeocodeResult> 
     const fresh = await getOneMapToken({ forceRefresh: true });
     if (fresh && fresh !== token) outcome = await search(url, fresh);
   }
-  if (outcome.kind !== "results") return { ok: false, reason: "unavailable" };
+  return outcome.kind === "results" ? outcome.results : null;
+}
 
-  for (const r of outcome.results) {
+export async function geocodePostalCode(postal: string): Promise<GeocodeResult> {
+  const code = postal.trim();
+  if (!/^\d{6}$/.test(code)) return { ok: false, reason: "invalid" };
+
+  const results = await searchPostalCode(code);
+  if (!results) return { ok: false, reason: "unavailable" };
+
+  for (const r of results) {
     if (r.POSTAL !== code) continue;
     const lat = Number(r.LATITUDE);
     const lng = Number(r.LONGITUDE);
@@ -87,4 +98,28 @@ export async function geocodePostalCode(postal: string): Promise<GeocodeResult> 
     return { ok: true, lat, lng, address: r.ADDRESS ?? code };
   }
   return { ok: false, reason: "not_found" };
+}
+
+export type StreetLookup =
+  | { ok: true; street: string | null }
+  | { ok: false; reason: "invalid" | "unavailable" };
+
+/**
+ * The street name for a postal code, from OneMap's ROAD_NAME field only (the
+ * rider's open job card). Never the block number, the building or the full
+ * address text. street null = OneMap answered but has no street for it.
+ */
+export async function lookupStreetName(postal: string): Promise<StreetLookup> {
+  const code = postal.trim();
+  if (!/^\d{6}$/.test(code)) return { ok: false, reason: "invalid" };
+
+  const results = await searchPostalCode(code);
+  if (!results) return { ok: false, reason: "unavailable" };
+
+  for (const r of results) {
+    if (r.POSTAL !== code) continue;
+    const road = typeof r.ROAD_NAME === "string" ? r.ROAD_NAME.trim() : "";
+    if (road && road.toUpperCase() !== "NIL") return { ok: true, street: road };
+  }
+  return { ok: true, street: null };
 }

@@ -88,7 +88,7 @@ describe("1. self collect card: badge, and nothing about delivery", () => {
 
   it("the delivery box shows the Self collect badge and returns before the address", () => {
     assert.equal(SELF_COLLECT_COPY.badge, "Self collect");
-    const pickupBranch = info.slice(info.indexOf("if (isPickup(details))"), info.indexOf("const { address, unit, notes: deliveryNotes }"));
+    const pickupBranch = info.slice(info.indexOf("if (isPickup(details))"), info.indexOf("const destination = deliveryDestination(details);"));
     assert.ok(pickupBranch.length > 0);
     assert.match(pickupBranch, /SELF_COLLECT_COPY\.badge/);
     assert.doesNotMatch(pickupBranch, /Deliver to|address|Express|Normal delivery/);

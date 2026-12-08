@@ -17,7 +17,7 @@ import { acceptDelivery, completeDelivery, markCollected } from "@/lib/rider-del
 import { isCollected } from "@/lib/rider-delivery";
 import { HANDOVER_COPY, riderHandoverState } from "@/lib/delivery-handover";
 import { detailsFor, detailsOrNull, loadDeliveryOrderDetails, type DeliveryDetailsResult, type OrderDeliveryDetails } from "@/lib/order-delivery";
-import { OrderDeliveryInfo } from "@/components/OrderDeliveryInfo";
+import { RiderJobDestination } from "@/components/RiderJobDestination";
 import { riderDropOff } from "@/lib/rider-dropoff";
 import { RiderDropOff } from "@/components/RiderDropOff";
 import { PastOrdersSection } from "@/components/PastOrdersSection";
@@ -26,6 +26,7 @@ import { hideAllRiderJobs, hideRiderJob } from "@/lib/past-orders-actions";
 import { RiderTrackingShare } from "@/components/RiderTrackingShare";
 import { RiderJobMoney } from "@/components/RiderJobMoney";
 import { RIDER_PICKUP_PAY_TEXT, jobMoneyFor, loadJobMoney, type JobMoneyLoad } from "@/lib/rider-money";
+import { destinationFor, fetchJobDestinations, type JobDestinationLoad } from "@/lib/rider-destination";
 
 interface RawRow {
   id: string;
@@ -74,6 +75,9 @@ export function RiderDeliveriesPanel({ riderId }: { riderId: string }) {
   // get_delivery_job_money for the jobs on screen (open jobs, or the rider's own):
   // amounts, the shop's extra and message. "error" shows a message with Retry.
   const [money, setMoney] = useState<JobMoneyLoad>({ status: "ok", byId: {} });
+  // Postal code and street for open jobs, and for the rider's own job until the
+  // shop hands over the food. "error" = cards show the postal sector, as before.
+  const [destinations, setDestinations] = useState<JobDestinationLoad>({ status: "ok", byId: {} });
   const [completedToday, setCompletedToday] = useState(0);
   const [pastJobs, setPastJobs] = useState<DeliveryRequestWithKitchen[]>([]);
   const [loading, setLoading] = useState(true);
@@ -139,14 +143,18 @@ export function RiderDeliveriesPanel({ riderId }: { riderId: string }) {
       // The exact address/postal code/coordinates are private; the DB hands
       // them over only while this rider holds the accepted delivery (schema
       // section 30). If that call fails, the card shows the postal sector.
-      const [{ data: location }, details, mineMoney] = await Promise.all([
+      // After handover the full address takes over, so the postal code and street aren't needed.
+      const unlocked = isUnlocked(mine);
+      const [{ data: location }, details, mineMoney, mineDestination] = await Promise.all([
         supabase.rpc("get_delivery_kitchen_location", { p_delivery_request_id: mine.id }).maybeSingle<KitchenLocation>(),
         loadDeliveryOrderDetails(supabase, [mine.id]),
         loadJobMoney(supabase, [mine.id]),
+        unlocked ? Promise.resolve<JobDestinationLoad>({ status: "ok", byId: {} }) : fetchJobDestinations([mine.id]),
       ]);
       const result = detailsFor(details, mine.id);
       setMyDetails(result);
       setMoney(mineMoney);
+      setDestinations(mineDestination);
       setMyDelivery(toRow(mine, result.status === "ok" ? result.details : null, location));
       setOpenRequests([]);
       setLoading(false);
@@ -167,11 +175,13 @@ export function RiderDeliveriesPanel({ riderId }: { riderId: string }) {
     // Open jobs only get the drop-off area, Express and the requested time —
     // the address, unit and notes arrive once the rider accepts.
     const rows = open ?? [];
-    const [details, openMoney] = await Promise.all([
+    const [details, openMoney, openDestinations] = await Promise.all([
       loadDeliveryOrderDetails(supabase, rows.map((r) => r.id)),
       loadJobMoney(supabase, rows.map((r) => r.id)),
+      fetchJobDestinations(rows.map((r) => r.id)),
     ]);
     setMoney(openMoney);
+    setDestinations(openDestinations);
     setOpenRequests(rows.map((r) => toRow(r, detailsOrNull(details, r.id))));
     setLoading(false);
   }, [supabase, riderId]);
@@ -353,7 +363,8 @@ export function RiderDeliveriesPanel({ riderId }: { riderId: string }) {
           <p className="mt-1 text-xs" style={{ color: "var(--kb-ink-soft)" }}>Order #{shortId(myDelivery.order_id)}</p>
           <RiderJobMoney result={jobMoneyFor(money, myDelivery.id)} onRetry={retryMoney} retrying={isRunning("money")} disabled={busy} />
           <RiderDropOff
-            dropOff={riderDropOff(myDetails, riderHandoverState(myDelivery) === "handed-over" || (riderHandoverState(myDelivery) === "legacy" && isCollected(myDelivery)))}
+            dropOff={riderDropOff(myDetails, isUnlocked(myDelivery))}
+            destination={destinationFor(destinations, myDelivery.id)}
             onRetry={() => retryDetails(myDelivery.id)}
             retrying={isRunning(`${myDelivery.id}:details`)}
             disabled={busy}
@@ -536,7 +547,7 @@ export function RiderDeliveriesPanel({ riderId }: { riderId: string }) {
                   <p className="text-xs" style={{ color: "var(--kb-ink-soft)" }}>{r.kitchen_address}</p>
                   <p className="mt-1 text-xs" style={{ color: "var(--kb-ink-soft)" }}>Order #{shortId(r.order_id)}</p>
                   <RiderJobMoney result={jobMoneyFor(money, r.id)} onRetry={retryMoney} retrying={isRunning("money")} disabled={busy} />
-                  {r.delivery && <OrderDeliveryInfo details={r.delivery} />}
+                  <RiderJobDestination details={r.delivery} destination={destinationFor(destinations, r.id)} />
                   <button
                     onClick={() => accept(r.id)}
                     disabled={busy}
@@ -593,6 +604,13 @@ function RiderPastJob({ job }: { job: DeliveryRequestWithKitchen }) {
       </span>
     </div>
   );
+}
+
+// The shop handed over the food (or, before the handover SQL, the rider marked
+// it collected): the full address flow takes over from here.
+function isUnlocked(request: { handed_over_at?: string | null; picked_up_at?: string | null }) {
+  const state = riderHandoverState(request);
+  return state === "handed-over" || (state === "legacy" && isCollected(request));
 }
 
 // "6:12 pm", Singapore time.

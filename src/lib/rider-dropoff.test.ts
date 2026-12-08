@@ -163,10 +163,12 @@ describe("RiderDropOff box", () => {
     assert.ok(failed.includes('role="alert"'));
   });
 
-  it("locked: the note and only the sector-only area, no Maps link", () => {
+  it("locked: the note and only the sector-only area (or the postal code and street), no Maps link", () => {
     const locked = section(box, 'dropOff.state === "locked"', 'data-testid="rider-dropoff-unlocked"');
     assert.ok(locked.includes("{DROP_OFF_COPY.locked}"));
-    assert.ok(locked.includes("details={dropOff.area}"));
+    // Only ever the locked area (type, time, sector), plus the postal code and street when loaded.
+    assert.ok(locked.includes("details={destination || dropOff.showArea ? dropOff.area : null}"));
+    assert.ok(locked.includes("destination={destination ?? null}"));
     assert.ok(!locked.includes("mapsUrl"));
     assert.ok(!locked.includes("dropOff.details"));
   });
@@ -197,9 +199,9 @@ describe("RiderDeliveriesPanel wiring", () => {
     assert.ok(panel.includes("setMyDetails(result);"));
   });
 
-  it("open job cards keep showing the area only, as before", () => {
+  it("open job cards show the area, plus the postal code and street when loaded (rider-destination.ts)", () => {
     assert.ok(panel.includes("toRow(r, detailsOrNull(details, r.id))"));
-    assert.ok(panel.includes("{r.delivery && <OrderDeliveryInfo details={r.delivery} />}"));
+    assert.ok(panel.includes("<RiderJobDestination details={r.delivery} destination={destinationFor(destinations, r.id)} />"));
   });
 
   it("the handover waiting card is untouched", () => {

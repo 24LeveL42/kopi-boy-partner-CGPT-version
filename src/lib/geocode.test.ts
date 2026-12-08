@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
 import assert from "node:assert/strict";
-import { geocodePostalCode } from "./geocode.ts";
+import { geocodePostalCode, lookupStreetName } from "./geocode.ts";
 import { FAILURE_BACKOFF_MS, ONEMAP_TOKEN_URL, REFRESH_MARGIN_MS, getOneMapToken, resetOneMapTokenCache } from "./onemap-token.ts";
 
 const realFetch = globalThis.fetch;
@@ -301,5 +301,39 @@ describe("OneMap token: fallback to ONEMAP_TOKEN", () => {
     assert.equal(await getOneMapToken(), null);
     withCredentials();
     assert.equal(await getOneMapToken({ forceRefresh: true }), null);
+  });
+});
+
+describe("lookupStreetName: the street only, never the block", () => {
+  const TELOK = { SEARCHVAL: "BLK 1", BLK_NO: "1", ROAD_NAME: "TELOK BLANGAH CRESCENT", BUILDING: "NIL", ADDRESS: "1 TELOK BLANGAH CRESCENT SINGAPORE 090001", POSTAL: "090001", LATITUDE: "1.27", LONGITUDE: "103.82" };
+
+  it("returns OneMap's ROAD_NAME for the exact postal code", async () => {
+    withCredentials();
+    mockFetch((url) => (isTokenCall(url) ? json({ access_token: "tok-1", expiry_timestamp: expiresIn(72 * HOUR) }) : json({ results: [{ ...TELOK, POSTAL: "090002", ROAD_NAME: "WRONG ROAD" }, TELOK] })));
+    const result = await lookupStreetName("090001");
+    assert.deepEqual(result, { ok: true, street: "TELOK BLANGAH CRESCENT" });
+    // Nothing from the block, the building or the full address text.
+    assert.ok(result.ok && !/1|SINGAPORE|NIL/.test(result.street ?? ""));
+  });
+
+  it("no street (NIL, empty or missing): street null, never the address text", async () => {
+    withCredentials();
+    for (const road of ["NIL", "  ", undefined]) {
+      resetOneMapTokenCache();
+      mockFetch((url) => (isTokenCall(url) ? json({ access_token: "tok-1", expiry_timestamp: expiresIn(72 * HOUR) }) : json({ results: [{ ...TELOK, ROAD_NAME: road }] })));
+      assert.deepEqual(await lookupStreetName("090001"), { ok: true, street: null });
+    }
+  });
+
+  it("rejects anything that isn't 6 digits without calling OneMap", async () => {
+    const calls = mockFetch(() => json({ results: [] }));
+    assert.deepEqual(await lookupStreetName("1 Secret Road"), { ok: false, reason: "invalid" });
+    assert.equal(calls.length, 0);
+  });
+
+  it("OneMap down: unavailable", async () => {
+    withCredentials();
+    mockFetch((url) => (isTokenCall(url) ? json({ access_token: "tok-1", expiry_timestamp: expiresIn(72 * HOUR) }) : json({ message: "busy" }, 500)));
+    assert.deepEqual(await lookupStreetName("090001"), { ok: false, reason: "unavailable" });
   });
 });
