@@ -16,6 +16,8 @@ import { orderLine } from "@/lib/order-lines";
 import { riderMapProps } from "@/lib/rider-line";
 import { SELF_COLLECT_COPY, canCancelNoShow, canMarkHandedOver, isPickup } from "@/lib/self-collect";
 import { HANDOVER_COPY, canShowHandover, formatSgTime, handedOverAt } from "@/lib/delivery-handover";
+import { addStep, offerEditable, offerOf, offerPrefill, riderMoneyInstalled, type RiderOffer } from "@/lib/rider-money";
+import { RiderOfferForm, RiderOfferStatus } from "./RiderOfferForm";
 
 export interface OrderWithDelivery extends OrderWithItems {
   delivery_requests: DeliveryRequest[];
@@ -93,7 +95,7 @@ export function OrderAmounts({ order }: { order: Order }) {
             <span>Delivery fee</span>
             <span>S${orderDeliveryFee(order).toFixed(2)}</span>
           </div>
-          <p className="text-[11px]" style={{ color: "var(--kb-ink-soft)" }}>You pay this fee to the rider at pickup.</p>
+          <p className="text-[11px]" style={{ color: "var(--kb-ink-soft)" }}>You pay this fee (plus any extra you offer) to the rider at pickup.</p>
         </>
       )}
       <div className="mt-2 flex justify-between border-t pt-2 text-sm font-bold" style={{ borderColor: "#E8DFFF", color: "var(--kb-ink)" }}>
@@ -138,7 +140,14 @@ export interface CookOrderCardProps {
   onRejectProof: () => void;
   onStartCooking: () => void;
   onMarkReady: () => void;
-  onRequestRider: () => void;
+  /** Request rider; offer = the shop's extra and message (only once the rider money SQL is installed). */
+  onRequestRider: (offer?: RiderOffer) => void;
+  /** docs/supabase-rider-money.sql is installed: show the extra / message panel. */
+  riderMoneyReady: boolean;
+  /** Raise the extra / edit the message while no rider has accepted. floorCents = what riders already saw. */
+  onSaveOffer: (requestId: string, offer: RiderOffer, floorCents: number) => void;
+  /** The last save's outcome for this order. */
+  offerNotice?: { ok: boolean; text: string } | null;
   /** Self collect: "Handed over and paid" (collected_at + payment received, one update). */
   onHandedOver: () => void;
   /** Self collect no-show, after the confirm step. */
@@ -166,6 +175,11 @@ export function CookOrderCard(props: CookOrderCardProps) {
   const showRequest = canShowRequestRider(stage, rider.stage, pickup);
   const proof = proofState(o);
   const total = orderTotal(o);
+  // The "Request rider" panel is open for the request that was current when
+  // it was opened ("none" before any): a new request closes it by itself.
+  const requestKey = rider.request?.id ?? "none";
+  const [offerOpenFor, setOfferOpenFor] = useState<string | null>(null);
+  const offerOpen = offerOpenFor === requestKey;
   // Self collect pays at the shop: "Pay at pickup" until it's handed over and paid.
   const paid = o.payment_status === "paid";
   const amountLabel = pickup ? (paid ? "Paid" : "Pay at pickup") : stage === "unpaid" ? "You should receive" : "Paid";
@@ -291,12 +305,30 @@ export function CookOrderCard(props: CookOrderCardProps) {
             )}
 
             {showRequest ? (
-              <RequestRiderButton {...props} />
+              <RequestRiderButton
+                {...props}
+                onRequestRider={() => (props.riderMoneyReady ? setOfferOpenFor(requestKey) : props.onRequestRider())}
+              />
             ) : (
               rider.stage !== "none" && rider.stage !== "released" && <RiderStatusCell stage={rider.stage} />
             )}
           </div>
+          {showRequest && offerOpen && props.riderMoneyReady && (
+            <RiderOfferForm
+              mode="request"
+              initial={offerPrefill(o.delivery_requests)}
+              deliveryFee={orderDeliveryFee(o)}
+              busy={busy}
+              pending={isRunning(`${o.id}:rider`)}
+              onSubmit={(offer) => props.onRequestRider(offer)}
+              onCancel={() => setOfferOpenFor(null)}
+            />
+          )}
         </>
+      )}
+
+      {!pickup && rider.request && rider.stage !== "released" && riderMoneyInstalled(rider.request) && (
+        <OfferSection {...props} request={rider.request} />
       )}
 
       {!pickup && rider.request && (canShowHandover(o, rider.request) || handedOverAt(rider.request)) && (
@@ -399,6 +431,48 @@ function SelfCollectActions({ order: o, busy, isRunning, onStartCooking, onMarkR
 }
 
 /**
+ * The extra and message on the live request. While looking for a rider:
+ * "Add S$5 more" in one tap, or change them (extra only up). Once a rider
+ * accepts: the locked amount and message, read only.
+ */
+function OfferSection({ order: o, request, busy, isRunning, onSaveOffer, offerNotice }: CookOrderCardProps & { request: DeliveryRequest }) {
+  const [editing, setEditing] = useState(false);
+  const offer = offerOf(request);
+  const editable = offerEditable(request);
+  const fee = orderDeliveryFee(o);
+
+  if (editable && editing) {
+    return (
+      <RiderOfferForm
+        mode="raise"
+        initial={offer}
+        floorCents={offer.extraCents}
+        deliveryFee={fee}
+        busy={busy}
+        pending={isRunning(`${o.id}:offer`)}
+        onSubmit={(next) => {
+          setEditing(false);
+          onSaveOffer(request.id, next, offer.extraCents);
+        }}
+        onCancel={() => setEditing(false)}
+      />
+    );
+  }
+  return (
+    <RiderOfferStatus
+      offer={offer}
+      editable={editable}
+      deliveryFee={fee}
+      busy={busy}
+      addPending={isRunning(`${o.id}:offer`)}
+      onAddMore={() => onSaveOffer(request.id, { extraCents: addStep(offer.extraCents), note: offer.note }, offer.extraCents)}
+      onChange={() => setEditing(true)}
+      notice={editable ? offerNotice : null}
+    />
+  );
+}
+
+/**
  * Delivery: the shop's "Handed to rider", shown as soon as a rider accepts,
  * with one confirm step. Once saved: "Handed to rider at 6:12 pm".
  */
@@ -473,7 +547,7 @@ function RequestRiderButton({ order: o, now, busy, isRunning, onRequestRider }: 
   const tooEarly = !canRequestRiderAt(o.scheduled_for, now);
   return (
     <button
-      onClick={onRequestRider}
+      onClick={() => onRequestRider()}
       disabled={busy || tooEarly}
       className="min-h-[44px] rounded-xl px-2 py-2.5 text-sm font-semibold leading-tight text-white disabled:opacity-60"
       style={{ background: "var(--kb-purple)" }}

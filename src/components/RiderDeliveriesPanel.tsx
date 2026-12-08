@@ -24,6 +24,8 @@ import { PastOrdersSection } from "@/components/PastOrdersSection";
 import { formatFinishedAt, isMissingHiddenColumn, newestFirst, riderJobFinishedAt, riderJobOutcome } from "@/lib/past-orders";
 import { hideAllRiderJobs, hideRiderJob } from "@/lib/past-orders-actions";
 import { RiderTrackingShare } from "@/components/RiderTrackingShare";
+import { RiderJobMoney } from "@/components/RiderJobMoney";
+import { RIDER_PICKUP_PAY_TEXT, jobMoneyFor, loadJobMoney, type JobMoneyLoad } from "@/lib/rider-money";
 
 interface RawRow {
   id: string;
@@ -69,6 +71,9 @@ export function RiderDeliveriesPanel({ riderId }: { riderId: string }) {
   const [myDelivery, setMyDelivery] = useState<DeliveryRequestWithKitchen | null>(null);
   // get_delivery_order_details for myDelivery: ok, no row, or the call failed (shown with Retry).
   const [myDetails, setMyDetails] = useState<DeliveryDetailsResult>({ status: "none" });
+  // get_delivery_job_money for the jobs on screen (open jobs, or the rider's own):
+  // amounts, the shop's extra and message. "error" shows a message with Retry.
+  const [money, setMoney] = useState<JobMoneyLoad>({ status: "ok", byId: {} });
   const [completedToday, setCompletedToday] = useState(0);
   const [pastJobs, setPastJobs] = useState<DeliveryRequestWithKitchen[]>([]);
   const [loading, setLoading] = useState(true);
@@ -134,12 +139,14 @@ export function RiderDeliveriesPanel({ riderId }: { riderId: string }) {
       // The exact address/postal code/coordinates are private; the DB hands
       // them over only while this rider holds the accepted delivery (schema
       // section 30). If that call fails, the card shows the postal sector.
-      const [{ data: location }, details] = await Promise.all([
+      const [{ data: location }, details, mineMoney] = await Promise.all([
         supabase.rpc("get_delivery_kitchen_location", { p_delivery_request_id: mine.id }).maybeSingle<KitchenLocation>(),
         loadDeliveryOrderDetails(supabase, [mine.id]),
+        loadJobMoney(supabase, [mine.id]),
       ]);
       const result = detailsFor(details, mine.id);
       setMyDetails(result);
+      setMoney(mineMoney);
       setMyDelivery(toRow(mine, result.status === "ok" ? result.details : null, location));
       setOpenRequests([]);
       setLoading(false);
@@ -160,7 +167,11 @@ export function RiderDeliveriesPanel({ riderId }: { riderId: string }) {
     // Open jobs only get the drop-off area, Express and the requested time —
     // the address, unit and notes arrive once the rider accepts.
     const rows = open ?? [];
-    const details = await loadDeliveryOrderDetails(supabase, rows.map((r) => r.id));
+    const [details, openMoney] = await Promise.all([
+      loadDeliveryOrderDetails(supabase, rows.map((r) => r.id)),
+      loadJobMoney(supabase, rows.map((r) => r.id)),
+    ]);
+    setMoney(openMoney);
     setOpenRequests(rows.map((r) => toRow(r, detailsOrNull(details, r.id))));
     setLoading(false);
   }, [supabase, riderId]);
@@ -224,6 +235,12 @@ export function RiderDeliveriesPanel({ riderId }: { riderId: string }) {
       setMyDetails(result);
       setMyDelivery((d) => (d && d.id === requestId ? { ...d, delivery: result.status === "ok" ? result.details : null } : d));
     });
+  }
+
+  // "Retry" on a job's amounts: reloads the amounts for every job on screen.
+  function retryMoney() {
+    const ids = myDelivery ? [myDelivery.id] : openRequests.map((r) => r.id);
+    run("money", async () => setMoney(await loadJobMoney(supabase, ids)));
   }
 
   const proofPreviewRef = useRef<string | null>(null);
@@ -334,6 +351,7 @@ export function RiderDeliveriesPanel({ riderId }: { riderId: string }) {
             </a>
           )}
           <p className="mt-1 text-xs" style={{ color: "var(--kb-ink-soft)" }}>Order #{shortId(myDelivery.order_id)}</p>
+          <RiderJobMoney result={jobMoneyFor(money, myDelivery.id)} onRetry={retryMoney} retrying={isRunning("money")} disabled={busy} />
           <RiderDropOff
             dropOff={riderDropOff(myDetails, riderHandoverState(myDelivery) === "handed-over" || (riderHandoverState(myDelivery) === "legacy" && isCollected(myDelivery)))}
             onRetry={() => retryDetails(myDelivery.id)}
@@ -341,7 +359,7 @@ export function RiderDeliveriesPanel({ riderId }: { riderId: string }) {
             disabled={busy}
           />
           <p className="mt-2 rounded-xl px-3 py-2 text-xs" style={{ color: "var(--kb-ink-soft)", background: "#F7F6FA" }}>
-            Collect from the cook and coordinate the customer handoff with them. Agree the delivery fee directly with the cook.
+            {RIDER_PICKUP_PAY_TEXT}
           </p>
           <RiderTrackingShare riderId={riderId} deliveryRequestId={myDelivery.id} />
           {/* legacy = handover not installed yet: the old "I've collected the food" flow, exactly. */}
@@ -517,6 +535,7 @@ export function RiderDeliveriesPanel({ riderId }: { riderId: string }) {
                   <p className="text-sm font-semibold">{r.kitchen_business_name}</p>
                   <p className="text-xs" style={{ color: "var(--kb-ink-soft)" }}>{r.kitchen_address}</p>
                   <p className="mt-1 text-xs" style={{ color: "var(--kb-ink-soft)" }}>Order #{shortId(r.order_id)}</p>
+                  <RiderJobMoney result={jobMoneyFor(money, r.id)} onRetry={retryMoney} retrying={isRunning("money")} disabled={busy} />
                   {r.delivery && <OrderDeliveryInfo details={r.delivery} />}
                   <button
                     onClick={() => accept(r.id)}

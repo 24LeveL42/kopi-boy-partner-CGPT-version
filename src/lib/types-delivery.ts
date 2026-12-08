@@ -1,8 +1,9 @@
 /**
  * Delivery request types — Feature #008 (rider workflow). A cook requests a
  * rider once the order is paid (before or after cooking); any approved rider can
- * accept, then marks it delivered. Delivery fee is agreed directly between
- * cook and rider off-platform — there's no fee column.
+ * accept, then marks it delivered. The delivery fee is the one the customer was
+ * quoted (orders.delivery_fee_estimate); the shop pays it to the rider at
+ * pickup, plus any "Extra for the rider" (merchant_extra_cents below).
  */
 
 import type { OrderDeliveryDetails } from "./order-delivery";
@@ -28,6 +29,14 @@ export interface DeliveryRequest {
    * also sets picked_up_at). Undefined until that SQL is installed.
    */
   handed_over_at?: string | null;
+  /**
+   * The shop's "Extra for the rider" in cents (0 to 5000) and message to
+   * riders, plus how many times riders were alerted again after a raise
+   * (docs/supabase-rider-money.sql). Undefined until that SQL is installed.
+   */
+  merchant_extra_cents?: number;
+  merchant_note?: string | null;
+  merchant_realert_count?: number;
 }
 
 // Joined shape used by the rider dashboard — pulls in the kitchen name/

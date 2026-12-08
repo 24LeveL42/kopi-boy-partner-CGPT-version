@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { RIDER_MONEY_ERRORS, cleanNote, hasOffer, offerError, type RiderOffer } from "./rider-money.ts";
 
 /**
  * When a cook may request a rider, and the request itself, run on the server
@@ -59,15 +60,24 @@ export const SELF_COLLECT_NO_RIDER_MESSAGE = "This is a self collect order. The 
 /**
  * Requests a rider for one of the cook's orders. `now` is the server's clock
  * (never the browser's); the database checks again against its own.
+ *
+ * `offer` is the shop's "Extra for the rider" and message to riders
+ * (docs/supabase-rider-money.sql), saved with the request itself so riders
+ * see them from the first alert, before anyone is assigned. With no extra and
+ * no message the insert is exactly the old one, so a database without the
+ * new columns keeps working.
  */
 export async function requestRiderAs(
   client: RequestClient,
   kitchenId: string,
   orderId: string,
-  now: number
+  now: number,
+  offer?: RiderOffer | null
 ): Promise<RequestRiderResult> {
   try {
     if (!orderId) return { ok: false, error: "This order is missing." };
+    const offerProblem = offer ? offerError(offer) : null;
+    if (offerProblem) return { ok: false, error: offerProblem };
 
     // "*" rather than naming scheduled_for, so a database without that column yet still works (as ASAP).
     const { data: order, error: orderError } = await client
@@ -85,8 +95,17 @@ export async function requestRiderAs(
       return { ok: false, error: `${riderRequestOpensLabel(order.scheduled_for)}.` };
     }
 
-    const { error } = await client.from("delivery_requests").insert({ order_id: orderId, kitchen_id: kitchenId });
-    return error ? { ok: false, error: error.message } : { ok: true };
+    const row: Record<string, unknown> = { order_id: orderId, kitchen_id: kitchenId };
+    if (offer && hasOffer(offer)) {
+      row.merchant_extra_cents = offer.extraCents;
+      row.merchant_note = cleanNote(offer.note);
+    }
+    const { error } = await client.from("delivery_requests").insert(row);
+    if (!error) return { ok: true };
+    // The extra/message columns aren't installed yet.
+    const code = (error as { code?: string }).code;
+    if (row.merchant_extra_cents !== undefined && (code === "42703" || code === "PGRST204")) return { ok: false, error: RIDER_MONEY_ERRORS.notReady };
+    return { ok: false, error: error.message };
   } catch {
     return { ok: false, error: "Something went wrong. Please try again." };
   }

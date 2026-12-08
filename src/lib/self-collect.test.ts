@@ -98,7 +98,7 @@ describe("1. self collect card: badge, and nothing about delivery", () => {
 
   it("the amounts box hides the delivery fee and the rider-fee line for self collect", () => {
     assert.match(card, /\{!pickup && \( <> <div className="mt-1 flex justify-between" style=\{\{ color: "var\(--kb-ink-soft\)" \}\}> <span>Delivery fee<\/span>/);
-    assert.match(card, /You pay this fee to the rider at pickup\.<\/p> <\/> \)\}/);
+    assert.match(card, /You pay this fee \(plus any extra you offer\) to the rider at pickup\.<\/p> <\/> \)\}/);
     assert.match(card, /\{pickup \? SELF_COLLECT_COPY\.amountLabel : "Customer pays in total"\}/);
   });
 

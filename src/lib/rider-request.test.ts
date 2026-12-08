@@ -61,7 +61,7 @@ describe("riderRequestOpensLabel", () => {
 function fakeClient({
   order = { scheduled_for: null } as { scheduled_for?: string | null } | null,
   orderError = null as { message: string } | null,
-  insertError = null as { message: string } | null,
+  insertError = null as { message: string; code?: string } | null,
 } = {}) {
   const inserts: unknown[] = [];
   const filters: [string, unknown][] = [];
@@ -149,5 +149,46 @@ describe("requestRiderAs", () => {
     const { client, inserts } = fakeClient();
     assert.equal((await requestRiderAs(client, "kitchen-1", "", Date.now())).ok, false);
     assert.equal(inserts.length, 0);
+  });
+});
+
+describe("requestRiderAs with the shop's extra and message", () => {
+  it("saves the extra and the cleaned message with the request, before any rider is assigned", async () => {
+    const { client, inserts } = fakeClient();
+    const result = await requestRiderAs(client, "kitchen-1", "order-1", Date.now(), { extraCents: 1000, note: "  Please help, urgent  " });
+    assert.deepEqual(result, { ok: true });
+    assert.deepEqual(inserts, [
+      { table: "delivery_requests", row: { order_id: "order-1", kitchen_id: "kitchen-1", merchant_extra_cents: 1000, merchant_note: "Please help, urgent" } },
+    ]);
+  });
+
+  it("a message alone works too", async () => {
+    const { client, inserts } = fakeClient();
+    await requestRiderAs(client, "kitchen-1", "order-1", Date.now(), { extraCents: 0, note: "Customer is waiting" });
+    assert.deepEqual(inserts, [
+      { table: "delivery_requests", row: { order_id: "order-1", kitchen_id: "kitchen-1", merchant_extra_cents: 0, merchant_note: "Customer is waiting" } },
+    ]);
+  });
+
+  it("no extra and no message: exactly the old insert (works before the SQL is installed)", async () => {
+    const { client, inserts } = fakeClient();
+    await requestRiderAs(client, "kitchen-1", "order-1", Date.now(), { extraCents: 0, note: "   " });
+    assert.deepEqual(inserts, [{ table: "delivery_requests", row: { order_id: "order-1", kitchen_id: "kitchen-1" } }]);
+  });
+
+  it("refuses an extra over S$50, a negative one or a long message, without inserting", async () => {
+    for (const offer of [{ extraCents: 5001, note: null }, { extraCents: -100, note: null }, { extraCents: 0, note: "x".repeat(201) }]) {
+      const { client, inserts } = fakeClient();
+      assert.equal((await requestRiderAs(client, "kitchen-1", "order-1", Date.now(), offer)).ok, false);
+      assert.equal(inserts.length, 0);
+    }
+  });
+
+  it("explains plainly when the columns aren't installed yet", async () => {
+    const { client } = fakeClient({ insertError: { code: "PGRST204", message: "Could not find the 'merchant_extra_cents' column" } });
+    assert.deepEqual(await requestRiderAs(client, "kitchen-1", "order-1", Date.now(), { extraCents: 500, note: null }), {
+      ok: false,
+      error: "Extra for the rider isn't switched on yet. Please message Kopi Boy.",
+    });
   });
 });

@@ -16,6 +16,7 @@ import { cookCardStage, riderView } from "@/lib/cook-order-card";
 import { cancelNoShow as cancelNoShowWrite, cancelReasonText, markHandedOver as markHandedOverWrite } from "@/lib/self-collect";
 import { requestRider as requestRiderAction } from "@/lib/cook-order-actions";
 import { markDeliveryHandedOver } from "@/lib/delivery-handover";
+import { probeRiderMoney, riderMoneyInstalled, saveRiderOffer, savedOfferText, type RiderOffer } from "@/lib/rider-money";
 import { cookOrderFinishedAt, cookOrderOutcome, formatFinishedAt, isCookOrderFinished, isMissingHiddenColumn, newestFirst } from "@/lib/past-orders";
 import { hideAllCookOrders, hideCookOrder } from "@/lib/past-orders-actions";
 import { PastOrdersSection } from "./PastOrdersSection";
@@ -46,6 +47,9 @@ export function CookOrdersPanel({ kitchenId }: { kitchenId: string }) {
   // Ticks so a scheduled order's "Request rider" enables on time. Only
   // drives the button — the server action and the database check the real clock.
   const [now, setNow] = useState(() => Date.now());
+  // docs/supabase-rider-money.sql installed? Until then the extra / message
+  // panel stays hidden and "Request rider" works exactly as before.
+  const [riderMoneyReady, setRiderMoneyReady] = useState(false);
 
   // `silent` = live refresh: update in place without flashing the loading state.
   // One attempt; throws when the orders can't be read (see `load` below).
@@ -83,6 +87,10 @@ export function CookOrdersPanel({ kitchenId }: { kitchenId: string }) {
     setPastOrders(newestFirst(all.filter((o) => isCookOrderFinished(o)), cookOrderFinishedAt));
     setNewOrders(rows.filter((o) => o.order_status === "placed"));
     setActiveOrders(rows.filter((o) => o.order_status === "accepted"));
+
+    // A loaded request row shows whether the columns exist; with none to look at, ask once.
+    const anyRequest = all.flatMap((o) => o.delivery_requests ?? [])[0];
+    setRiderMoneyReady(anyRequest ? riderMoneyInstalled(anyRequest) : await probeRiderMoney(supabase));
 
     // Rider profile data is intentionally protected by RLS. The RPC exposes
     // only the minimum rider details to the cook who owns this delivery.
@@ -258,10 +266,11 @@ export function CookOrdersPanel({ kitchenId }: { kitchenId: string }) {
 
   // Server action, not a browser insert: a scheduled order can only get a
   // rider from 45 minutes before its time (see rider-request.ts).
-  function requestRider(orderId: string) {
+  // offer: the shop's "Extra for the rider" and message, saved with the request.
+  function requestRider(orderId: string, offer?: RiderOffer) {
     run(`${orderId}:rider`, async () => {
       setError(null);
-      const result = await requestRiderAction(orderId);
+      const result = await requestRiderAction(orderId, offer ?? null);
       if (!result.ok) {
         setError(result.error);
         return;
@@ -286,6 +295,20 @@ export function CookOrdersPanel({ kitchenId }: { kitchenId: string }) {
         setHandoverErrors((prev) => ({ ...prev, [orderId]: result.message }));
         return;
       }
+      await load(true);
+    });
+  }
+
+  // Raise the extra / edit the message while no rider has accepted. The
+  // database re-alerts on-duty riders once per raise (at most 3 times).
+  const [offerNotices, setOfferNotices] = useState<Record<string, { ok: boolean; text: string }>>({});
+  function saveOffer(orderId: string, requestId: string, offer: RiderOffer, floorCents: number) {
+    run(`${orderId}:offer`, async () => {
+      const result = await saveRiderOffer(supabase, requestId, offer, floorCents);
+      const notice = result.ok
+        ? { ok: true, text: savedOfferText(result, result.extraCents > floorCents) }
+        : { ok: false, text: result.message };
+      setOfferNotices((prev) => ({ ...prev, [orderId]: notice }));
       await load(true);
     });
   }
@@ -382,7 +405,10 @@ export function CookOrdersPanel({ kitchenId }: { kitchenId: string }) {
                   onRejectProof={() => rejectProof(o.id)}
                   onStartCooking={() => startCooking(o.id)}
                   onMarkReady={() => markReady(o.id)}
-                  onRequestRider={() => requestRider(o.id)}
+                  onRequestRider={(offer) => requestRider(o.id, offer)}
+                  riderMoneyReady={riderMoneyReady}
+                  onSaveOffer={(requestId, offer, floorCents) => saveOffer(o.id, requestId, offer, floorCents)}
+                  offerNotice={offerNotices[o.id] ?? null}
                   onHandedOver={() => markHandedOver(o.id)}
                   onCancelNoShow={() => cancelNoShow(o.id)}
                   onHandOver={(requestId) => handOver(o.id, requestId)}
