@@ -8,7 +8,7 @@ import { useNotifications } from "./NotificationsProvider";
 
 /**
  * The hamburger button + slide-in drawer (Home, Notifications, Promotions &
- * Deals for cooks, My Profile, Sign out). Shared by every signed-in screen
+ * Deals and Bring customers for cooks, My Profile, Sign out). Shared by every signed-in screen
  * that has a header, so Sign out is always one tap away from the menu.
  */
 export function PartnerMenu({ isCook = false }: { isCook?: boolean }) {
@@ -90,6 +90,16 @@ export function PartnerMenu({ isCook = false }: { isCook?: boolean }) {
                   style={{ color: "var(--kb-ink)" }}
                 >
                   Promotions &amp; Deals
+                </Link>
+              )}
+              {isCook && (
+                <Link
+                  href="/bring-customers"
+                  onClick={() => setMenuOpen(false)}
+                  className="block rounded-xl px-3 py-3 text-sm font-semibold transition-colors hover:bg-[#F1EDFA]"
+                  style={{ color: "var(--kb-ink)" }}
+                >
+                  Bring customers
                 </Link>
               )}
               <Link
