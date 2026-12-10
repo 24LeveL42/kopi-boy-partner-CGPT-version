@@ -5,6 +5,7 @@ import { CookOrdersPanel } from "./CookOrdersPanel";
 import { RiderDeliveriesPanel } from "./RiderDeliveriesPanel";
 import { ProfileSummaryCard, type ProfileSummary } from "./ProfileSummaryCard";
 import { RideRegionsPrompt } from "./RideRegionsPrompt";
+import { MerchantAnnouncementBanner } from "./MerchantAnnouncementBanner";
 import { RiderAnnouncementBanner } from "./RiderAnnouncementBanner";
 import { NOT_LIVE_BANNER } from "@/lib/claim-copy";
 import { SHOP_PAUSE_COPY } from "@/lib/shop-availability";
@@ -109,6 +110,8 @@ export function PartnerShell({
             </Link>
           </section>
         )}
+
+        {isCook && <MerchantAnnouncementBanner />}
 
         {!isCook && <RiderAnnouncementBanner />}
 
