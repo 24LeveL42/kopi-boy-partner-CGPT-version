@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { STRIPPED_PHOTO_NAME, uploadStrippedPhoto } from "./strip-photo.ts";
 
 // Must stay in sync with the order-chat-photos bucket and the messages checks
 // in docs/supabase-messages.sql (sections 4-5), which enforce the same rules
@@ -50,9 +51,10 @@ export function orderChatPhotoPath(threadId: string, userId: string, fileName: s
 }
 
 /**
- * Uploads a picked (already validated) photo under this thread/user's folder
- * of `bucket` and returns its object key, or the storage error message if the
- * upload failed. Every call gets a fresh key, so nothing is ever overwritten.
+ * Uploads a clean copy (no metadata, see strip-photo.ts) of a picked, already
+ * validated photo under this thread/user's folder of `bucket` and returns its
+ * object key, or the error message if the photo can't be read or the upload
+ * failed. Every call gets a fresh key, so nothing is ever overwritten.
  */
 export async function uploadChatPhoto(
   supabase: SupabaseClient,
@@ -61,10 +63,13 @@ export async function uploadChatPhoto(
   userId: string,
   file: File
 ): Promise<{ path: string; error: null } | { path: null; error: string }> {
-  const path = orderChatPhotoPath(threadId, userId, file.name, crypto.randomUUID());
-  const contentType = orderChatPhotoType(file) || undefined;
-  const { error } = await supabase.storage.from(bucket).upload(path, file, { contentType, upsert: false });
-  return error ? { path: null, error: error.message || "Unknown storage error" } : { path, error: null };
+  const path = orderChatPhotoPath(threadId, userId, STRIPPED_PHOTO_NAME, crypto.randomUUID());
+  try {
+    await uploadStrippedPhoto(supabase, bucket, path, file);
+    return { path, error: null };
+  } catch (e) {
+    return { path: null, error: (e as { message?: string } | null)?.message || "Unknown storage error" };
+  }
 }
 
 /** Object key of the uploaded photo, or null if the upload failed. */
