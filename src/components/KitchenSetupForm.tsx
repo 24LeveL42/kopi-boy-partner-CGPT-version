@@ -14,6 +14,7 @@ import { FormField as Field } from "./FormField";
 import { useBackHandler, useCancelHandler } from "./AppChrome";
 import type { Kitchen, KitchenPrivate, MenuItem, MerchantCategory, CuisineType, PaynowType } from "@/lib/types-kitchen";
 import { saveKitchenRow } from "@/lib/kitchen-private";
+import { STRIPPED_PHOTO_NAME, uploadStrippedPhoto } from "@/lib/strip-photo";
 import { PHOTO_PREFIX, SHOP_ICON_COPY, kitchenPhotoPath, saveShopIcon, shopIconPreview, toShopIcon } from "@/lib/shop-icon";
 import { kitchenPaynowCheck } from "@/lib/paynow-details";
 import { PAYNOW_TO_GO_LIVE } from "@/lib/claim-copy";
@@ -261,15 +262,13 @@ export function KitchenSetupForm({
   useBackHandler(!isEdit || touched ? requestLeave : null);
   useCancelHandler(requestLeave);
 
-  // Uploads a cook-chosen file to the public kitchen-photos bucket under
+  // Uploads a clean copy (no metadata such as GPS, see lib/strip-photo.ts)
+  // of a cook-chosen file to the public kitchen-photos bucket under
   // this cook's own folder (required by the bucket's RLS policies — see
   // docs/supabase-schema.sql) and returns its public URL.
   async function uploadPhoto(file: File, prefix: string): Promise<string> {
-    const path = kitchenPhotoPath(userId, prefix, file.name, crypto.randomUUID());
-    const { error: uploadError } = await supabase.storage
-      .from("kitchen-photos")
-      .upload(path, file, { contentType: file.type || undefined });
-    if (uploadError) throw uploadError;
+    const path = kitchenPhotoPath(userId, prefix, STRIPPED_PHOTO_NAME, crypto.randomUUID());
+    await uploadStrippedPhoto(supabase, "kitchen-photos", path, file);
     return supabase.storage.from("kitchen-photos").getPublicUrl(path).data.publicUrl;
   }
 
